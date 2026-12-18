@@ -165,7 +165,11 @@ def overhang_regions(m: M, max_deg: float = 45.0):
 
 def _lid_without_plate(b: Builder) -> M:
     lay = b.lay
-    return b.lid - box(-1, -1, lay.z_lid - 0.01, lay.L + 1, lay.W + 1, lay.H + 1)
+    m = b.lid - box(-1, -1, lay.z_lid - 0.01, lay.L + 1, lay.W + 1, lay.H + 1)
+    if lay.lid_flush:  # the lid bosses rest on the tray bosses on purpose (checked in fastener_checks)
+        for bx, by in lay.boss_xy:
+            m -= cyl_z(lay.boss_d / 2 + 0.5, lay.z_boss - 1, lay.z_lid + 1, bx, by, b.p.segments)
+    return m
 
 
 def clearance_specs(b: Builder, angle: float, nose_only: bool = False):
@@ -221,6 +225,9 @@ def clearance_specs(b: Builder, angle: float, nose_only: bool = False):
         ]
     if "diode" in ph:
         specs += [("diode / case", ph["diode"], tray, 0.3), ("diode / lid", ph["diode"], lid, 0.3)]
+    if "wires.power" in ph:
+        specs += [("battery lead path / case", ph["wires.power"], above(tray, zf), 0.1),
+                  ("battery lead path / lid", ph["wires.power"], lid, 0.1)]
     if p.ir_rx == "back":
         specs += [("IR lens / wall hole", ph["ir.dome"], tray, (p.ir_hole_d - p.ir_dome_d) / 2),
                   ("IR leads / case", ph["ir.leads"], tray, 0.25),
@@ -417,9 +424,9 @@ def fastener_checks(b: Builder) -> list[Result]:
     # 1. a ring of insert_wall_min around each pocket, over the insert length (lead-in excluded), is solid
     shares, walls = [], []
     if lay.lid_inserts:
-        zt = lay.z_lid - p.insert_recess
+        zt = lay.z_boss - p.insert_recess
         for i, (bx, by) in enumerate(lay.boss_xy):
-            ring = cyl_z(ri + p.insert_wall_min, zt - p.insert_len, lay.z_lid - p.insert_chamfer, bx, by, seg)
+            ring = cyl_z(ri + p.insert_wall_min, zt - p.insert_len, lay.z_boss - p.insert_chamfer, bx, by, seg)
             ring -= cyl_z(ri + 0.01, zt - p.insert_len - 1, lay.H, bx, by, seg)
             shares.append((f"boss{i}", _solid_share(ring, tray)))
         walls.append(f"boss Ø{lay.boss_d:.1f} around a Ø{p.insert_hole_d:.1f} pocket: "
@@ -440,7 +447,7 @@ def fastener_checks(b: Builder) -> list[Result]:
     # 2. pockets fit: the boss tail stays above the floor, the cheek pocket leaves a shoulder
     fails, info = [], []
     if lay.lid_inserts:
-        left = lay.z_lid - max(lay.boss_tail_depth, lay.boss_pocket_depth) - p.floor
+        left = lay.z_boss - max(lay.boss_tail_depth, lay.boss_pocket_depth) - p.floor
         info.append(f"boss: Ø{p.insert_hole_d:.1f} × {lay.boss_pocket_depth:.1f} mm pocket, Ø{p.insert_tail_d:.1f} "
                     f"tail to {lay.boss_tail_depth:.1f} mm, {left:.1f} mm above the floor (need ≥ 1.0)")
         if left < 1.0 - 1e-6:
@@ -461,9 +468,9 @@ def fastener_checks(b: Builder) -> list[Result]:
 
     if lay.lid_inserts:
         # 3. the lid screws go through the whole insert and stop short of the bottom of the hole
-        below = p.lid_screw_len - p.lid_t - p.insert_recess  # tip below the insert top
+        below = (lay.z_boss - p.insert_recess) - (lay.z_screw_seat - p.lid_screw_len)  # tip below the insert top
         tips = [bbox(ph[f"screw{i}"])[0][2] for i in range(len(lay.boss_xy))]
-        hole_bottom = lay.z_lid - max(lay.boss_tail_depth, lay.boss_pocket_depth)
+        hole_bottom = lay.z_boss - max(lay.boss_tail_depth, lay.boss_pocket_depth)
         spare = min(tips) - hole_bottom
         ok = below >= p.insert_len - 1e-6 and spare >= 0.5 - 1e-6
         engaged = min(below, p.insert_len)
@@ -475,24 +482,29 @@ def fastener_checks(b: Builder) -> list[Result]:
         # 4. lid hole, insert pocket and tail are coaxial; a shank probe clears both parts
         fails, gaps, dev = [], [], 0.0
         need_lid = (p.lid_screw_hole - p.m3_d) / 2
-        z_pocket = lay.z_lid - lay.boss_pocket_depth
+        zb, zs = lay.z_boss, lay.z_screw_seat
+        z_pocket = zb - lay.boss_pocket_depth
         # the shank may end inside the pocket, so the tray gap is only a lower bound; the axis test below
         # catches an off-centre pocket or tail
         need_tray = (min(p.insert_tail_d, p.insert_hole_d) - p.m3_d) / 2
-        # z ranges where the lid hole, the insert pocket and the tail hole are plain cylinders
-        spans = [(lid, lay.z_lid + max(p.insert_lid_relief, 0.0) + 0.2, lay.H - 0.2),
-                 (tray, z_pocket + 0.5, lay.z_lid - p.insert_chamfer - 0.2),
-                 (tray, lay.z_lid - lay.boss_tail_depth + 0.2, z_pocket - 0.2)]
+        # z ranges where the lid hole, the insert pocket and the tail hole are plain cylinders (a flush lid
+        # hole ends at the stepped bridge under the counterbore)
+        lid_top = zs - 2 * p.layer if lay.lid_flush else lay.H
+        spans = [(lid, zb + max(p.insert_lid_relief, 0.0) + 0.2, lid_top - 0.2),
+                 (tray, z_pocket + 0.5, zb - p.insert_chamfer - 0.2),
+                 (tray, zb - lay.boss_tail_depth + 0.2, z_pocket - 0.2)]
         spans = [s for s in spans if s[2] - s[1] > 0.1]
         for i, (bx, by) in enumerate(lay.boss_xy):
-            shank = cyl_z(p.m3_d / 2, lay.H - p.lid_screw_len, lay.H + 1, bx, by, seg)
+            shank = cyl_z(p.m3_d / 2, zs - p.lid_screw_len, zs if lay.lid_flush else lay.H + 1, bx, by, seg)
             g_lid, g_tray = gap(shank, lid, 1.0), gap(shank, tray, 1.0)
             gaps.append(f"screw{i} {g_lid:.2f} / {g_tray:.2f}")
             if abs(g_lid - need_lid) > GAP_TOL or g_tray < need_tray - GAP_TOL:
                 fails.append(f"screw{i}: gaps {g_lid:.2f} / {g_tray:.2f}, expected {need_lid:.2f} / "
                              f"≥ {need_tray:.2f}")
             rw = lay.boss_d / 2 - 0.2
-            axes = [_void_xy(cyl_z(rw, z0, z1, bx, by, seg), part) for part, z0, z1 in spans]
+            # the lid boss is trimmed fit_gap clear of the wall: keep the lid window inside it
+            rws = [rw - (p.fit_gap + 0.1 if lay.lid_flush and part is lid else 0.0) for part, _, _ in spans]
+            axes = [_void_xy(cyl_z(r, z0, z1, bx, by, seg), part) for r, (part, z0, z1) in zip(rws, spans)]
             if any(a is None for a in axes):
                 fails.append(f"screw{i}: lid hole, insert pocket or tail missing")
                 continue
@@ -503,6 +515,9 @@ def fastener_checks(b: Builder) -> list[Result]:
                           "; ".join(fails) if fails else
                           f"M3 shank to lid / tray: {', '.join(gaps)} mm (expected {need_lid:.2f} / "
                           f"≥ {need_tray:.2f}); lid hole, pocket and tail axes within {dev:.3f} mm"))
+
+    if lay.lid_flush:
+        out += _flush_lid_checks(b)
 
     if lay.hinge_insert:
         # 5. the hinge bolt has enough thread in the insert and does not stick out far (measured on the
@@ -517,6 +532,111 @@ def fastener_checks(b: Builder) -> list[Result]:
                           f"M3×{lay.bolt_len:.0f}: {max(eng, 0.0):.1f} mm of {p.insert_len:.1f} in the insert "
                           f"(need ≥ {p.hinge_engage_min:.1f}), {tip} (limit {p.hinge_protrusion_max:.0f} past)"))
     return out
+
+
+def _flush_lid_checks(b: Builder) -> list[Result]:
+    """Counterbored lid screws (lid_screw_flush): heads below the lid top and on their seats, lid bosses on
+    the tray bosses, counterbores printable."""
+    lay, p = b.lay, b.p
+    seg = p.segments
+    tray, lid = b.tray, b.lid
+    ph = {x.name: x.solid for x in b.static_phantoms}
+    zb, zs = lay.z_boss, lay.z_screw_seat
+    out: list[Result] = []
+
+    # 6. the heads end just below the lid top, rest on the seat and clear the counterbore wall. All of it is
+    #    measured between the screw phantom and the lid solid, so a counterbore of the wrong depth shows up
+    #    as a hovering head or as a head sunk into the seat.
+    n = len(lay.boss_xy)
+    lid_top = bbox(lid)[1][2]
+    sink, hover, bite, radial = math.inf, 0.0, 0.0, math.inf
+    for i in range(n):
+        scr = ph[f"screw{i}"]
+        z_head = bbox(scr)[1][2]
+        z_under = z_head - p.m3_head_h  # underside of the head
+        head = above(scr, z_under)
+        sink = min(sink, lid_top - z_head)
+        hover = max(hover, gap(head, lid.trim_by_plane([0, 0, -1], -z_under), 1.0))
+        bite = max(bite, inter_volume(head, lid))
+        radial = min(radial, gap(above(scr, z_under + 0.5), lid, 1.0))
+    ok = (-1e-6 <= sink <= 0.5 + 1e-6 and hover <= GAP_TOL and bite <= VOL_TOL
+          and radial >= 0.2 - GAP_TOL)
+    out.append(Result("lid screw heads are flush", ok,
+                      f"M3 head top {sink:.1f} mm below the lid top (need 0…0.5), head {hover:.2f} mm above its "
+                      f"seat (need 0) and {bite:.2f} mm³ into the lid (need 0); Ø{p.m3_head_d:.1f} head in a "
+                      f"Ø{p.cbore_d:.1f} × {lid_top - zs:.1f} mm counterbore, {radial:.2f} mm around it "
+                      f"(need ≥ 0.2)"))
+
+    # 7. each lid boss rests on its tray boss, keeps fit_gap from the walls, and the seat under the head is solid
+    #    (the stepped bridge takes some of it; the relief at the bottom is left out)
+    fails, contact, side, shares = [], [], [], []
+    for i, (bx, by) in enumerate(lay.boss_xy):
+        lb = lid ^ cyl_z(lay.boss_d / 2 + 0.5, zb - 1, lay.z_lid - 0.01, bx, by, seg)
+        if lb.is_empty():
+            fails.append(f"boss{i}: no lid boss")
+            continue
+        contact.append(gap(lb, tray, 1.0))
+        side.append(gap(lb, above(tray, zb + 0.01), 1.0))
+        ring = cyl_z(p.m3_head_d / 2, zb + max(p.insert_lid_relief, 0.0), zs, bx, by, seg)
+        ring -= cyl_z(p.lid_screw_hole / 2 + 0.01, zb - 1, zs + 1, bx, by, seg)
+        shares.append(_solid_share(ring, lid))
+    if contact and max(contact) > GAP_TOL:
+        fails.append(f"lid boss {max(contact):.2f} mm above the tray boss")
+    if side and min(side) < p.fit_gap - GAP_TOL:
+        fails.append(f"lid boss {min(side):.2f} mm from the case (need ≥ {p.fit_gap:.1f})")
+    if shares and min(shares) < 0.85:
+        fails.append(f"seat under the head {min(shares) * 100:.0f}% solid (need ≥ 85%)")
+    if p.cbore_seat < 1.2 - 1e-6:
+        fails.append(f"cbore_seat {p.cbore_seat:.1f} < 1.2")
+    out.append(Result("lid bosses seat on the tray bosses", not fails,
+                      "; ".join(fails) if fails else
+                      f"tray boss tops {lay.z_lid - zb:.1f} mm below the rim, lid bosses on them "
+                      f"(gap {max(contact):.2f}), {min(side):.2f} mm from the walls (need ≥ {p.fit_gap:.1f}); "
+                      f"{p.cbore_seat:.1f} mm seat under the head (need ≥ 1.2), "
+                      f"{min(shares) * 100:.0f}% solid with the stepped bridge (need ≥ 85%)"))
+
+    # 8. the counterbore prints without supports, top face of the lid on the bed: its wall is at least two
+    #    extrusion lines thick (measured where it is thinnest, i.e. where the lid boss is trimmed clear of the
+    #    case wall), and the roof over it is a stepped bridge. The roof must not be a plain ring around the
+    #    screw hole: its inner edge would hang in the air, and overhang_regions() takes such a ring for a short
+    #    bridge between the counterbore walls.
+    fails, wall = [], math.inf
+    need_wall = 2 * p.nozzle
+    rc, d, tol = p.cbore_d / 2, p.lid_screw_hole, 0.05
+    slot_area = 2 * (d / 2 * math.sqrt(max(rc * rc - d * d / 4, 0.0)) + rc * rc * math.asin(min(d / 2 / rc, 1.0)))
+    z0, z1 = zs + 0.05, min(lay.z_lid, lid_top) - 0.05  # the counterbore below the lid plate
+    for i, (bx, by) in enumerate(lay.boss_xy):
+        if z1 - z0 > 0.1:
+            r_win = lay.boss_d / 2 + 1.5
+            outside = box(bx - r_win, by - r_win, z0, bx + r_win, by + r_win, z1) - lid
+            outside -= cyl_z(rc + 0.005, z0 - 1, z1 + 1, bx, by, seg)
+            wall = min(wall, gap(cyl_z(rc, z0, z1, bx, by, seg), outside, r_win))
+        # print layers above the counterbore: 1st — strips beside a slot, bridging from wall to wall;
+        # 2nd — strips across the slot, leaving a square; from the 3rd on the round hole
+        steps = (("1st", p.cbore_d, d, slot_area, "slot"), ("2nd", d, d, d * d, "square"))
+        for k, (nth, need_long, need_short, need_area, shape) in enumerate(steps):
+            dx, dy, area = cbore_void_section(lid, bx, by, rc, zs - (k + 0.5) * p.layer, seg)
+            short, long = min(dx, dy), max(dx, dy)
+            if abs(long - need_long) > tol or abs(short - need_short) > tol or abs(area - need_area) > 0.03 * need_area:
+                fails.append(f"boss{i}: {nth} layer over the counterbore leaves a {long:.1f} × {short:.1f} mm, "
+                             f"{area:.1f} mm² opening, not a {need_long:.1f} × {need_short:.1f} {shape}")
+    if wall < need_wall - GAP_TOL:
+        fails.insert(0, f"counterbore wall {wall:.2f} mm (need ≥ {need_wall:.1f}, two {p.nozzle:.1f} mm lines)")
+    out.append(Result("lid counterbores print without supports", not fails,
+                      "; ".join(fails) if fails else
+                      f"wall around the Ø{p.cbore_d:.1f} counterbore ≥ {wall:.2f} mm (need ≥ {need_wall:.1f}, two "
+                      f"{p.nozzle:.1f} mm lines); stepped bridge over it: {p.cbore_d:.1f} × {d:.1f} slot, then "
+                      f"{d:.1f} × {d:.1f} square, {p.layer:.1f} mm each"))
+    return out
+
+
+def cbore_void_section(lid: M, bx: float, by: float, r: float, z: float, seg: int) -> tuple[float, float, float]:
+    """Opening of the lid at height z inside the counterbore outline: (size along X, along Y, area)."""
+    void = cyl_z(r, z - 1, z + 1, bx, by, seg).slice(z) - lid.slice(z)
+    if void.is_empty():
+        return 0.0, 0.0, 0.0
+    x0, y0, x1, y1 = void.bounds()
+    return x1 - x0, y1 - y0, void.area()
 
 
 def _center_of_mass(b: Builder) -> Result:
@@ -600,6 +720,8 @@ def hardware_list(lay: Layout) -> str:
         s += "; lid: 3 snap hooks"
     elif lay.lid_inserts:
         s += f"; lid: {len(lay.boss_xy)} × M3×{p.lid_screw_len:.0f} socket head screws (DIN 912)"
+        if lay.lid_flush:
+            s += ", heads flush in the lid"
     else:
         s += f"; lid: 2 self-tapping screws for plastic, 3 × {p.lid_screw_len:.0f} mm pan head"
     s += f"; 4 stick-on feet Ø{p.foot_d:.0f} mm, ~{p.foot_depth + p.foot_protrusion:.0f} mm thick"

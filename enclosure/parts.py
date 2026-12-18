@@ -206,20 +206,22 @@ def tray(lay: Layout, with_cheeks: bool = True) -> M:
         fy = lay.pw_y1 + p.power_gap
         add.append(box(w - 0.5, fy, z0, lay.spine_x0 + 0.01, fy + p.fence_t, p.floor + lay.fence_h))
 
-    # lid fastening: screw bosses (pilot holes or heat-set insert pockets), or grooves for the snap hooks
+    # lid fastening: screw bosses (pilot holes or heat-set insert pockets), or grooves for the snap hooks;
+    # the bosses end at the lid underside, or lower with flush lid screws (a lid boss comes down to them)
     if not lay.snaps:
         r = lay.boss_d / 2
+        zb = lay.z_boss
         for (bx, by), toward in zip(lay.boss_xy, (-1, +1)):
-            add.append(cyl_z(r, z0, lay.z_lid, bx, by, seg))
-            add.append(box(bx - r, by, z0, bx + r, by + toward * (r + 0.5), lay.z_lid))
+            add.append(cyl_z(r, z0, zb, bx, by, seg))
+            add.append(box(bx - r, by, z0, bx + r, by + toward * (r + 0.5), zb))
             if lay.lid_inserts:
                 ri, ch = p.insert_hole_d / 2, p.insert_chamfer
-                cut.append(cyl_z(ri, lay.z_lid - lay.boss_pocket_depth, lay.z_lid + 1, bx, by, seg))
+                cut.append(cyl_z(ri, zb - lay.boss_pocket_depth, zb + 1, bx, by, seg))
                 # cone lead-in, continued 0.1 mm above the boss top so no face is coplanar with it
-                cut.append(M.cylinder(ch + 0.1, ri, ri + ch + 0.1, seg).translate([bx, by, lay.z_lid - ch]))
-                cut.append(cyl_z(p.insert_tail_d / 2, lay.z_lid - lay.boss_tail_depth, lay.z_lid, bx, by, seg))
+                cut.append(M.cylinder(ch + 0.1, ri, ri + ch + 0.1, seg).translate([bx, by, zb - ch]))
+                cut.append(cyl_z(p.insert_tail_d / 2, zb - lay.boss_tail_depth, zb, bx, by, seg))
             else:
-                cut.append(cyl_z(p.pilot_d / 2, lay.z_lid - p.pilot_depth, lay.z_lid + 1, bx, by, seg))
+                cut.append(cyl_z(p.pilot_d / 2, zb - p.pilot_depth, zb + 1, bx, by, seg))
     else:
         zb = _snap_zb(lay)
         g = p.snap_groove
@@ -407,11 +409,24 @@ def lid(lay: Layout) -> M:
             add.append(_wall_prism(axis, sign, face, center, sw / 2,
                                    [(t + 0.01, zb - g), (t - g, zb), (t + 0.01, zb + g)]))
     else:
+        zb = lay.z_boss
+        w, gq = p.wall, p.fit_gap
         for bx, by in lay.boss_xy:
-            cut.append(cyl_z(p.lid_screw_hole / 2, lay.z_lid - 1, lay.H + 1, bx, by, seg))
+            if lay.lid_flush:
+                # boss down to the tray boss, trimmed clear of the walls, with a counterbore for the head;
+                # the seat over the counterbore is a two-layer stepped bridge: a slot as wide as the hole,
+                # then a square, then the round hole, so every layer bridges onto the one below it
+                add.append(cyl_z(lay.boss_d / 2, zb, top, bx, by, seg)
+                           ^ box(w + gq, w + gq, zb - 1, lay.L - w - gq, lay.W - w - gq, top + 1))
+                zs, hw, rc = lay.z_screw_seat, p.lid_screw_hole / 2, p.cbore_d / 2
+                cut.append(cyl_z(rc, zs, lay.H + 1, bx, by, seg))
+                if p.cbore_bridge:
+                    cut.append(box(bx - rc, by - hw, zs - p.layer, bx + rc, by + hw, zs + 0.01)
+                               ^ cyl_z(rc, zs - 1, zs + 1, bx, by, seg))
+                    cut.append(box(bx - hw, by - hw, zs - 2 * p.layer, bx + hw, by + hw, zs + 0.01))
+            cut.append(cyl_z(p.lid_screw_hole / 2, zb - 1, lay.H + 1, bx, by, seg))
             if lay.lid_inserts and p.insert_lid_relief > 0:  # room for plastic pushed up around the insert
-                cut.append(cyl_z(p.insert_lid_relief_d / 2, lay.z_lid - 1, lay.z_lid + p.insert_lid_relief,
-                                 bx, by, seg))
+                cut.append(cyl_z(p.insert_lid_relief_d / 2, zb - 1, zb + p.insert_lid_relief, bx, by, seg))
     return union(add) - union(cut)
 
 
@@ -577,12 +592,13 @@ def phantoms_static(lay: Layout) -> list[Phantom]:
                 Phantom("hinge.nut", "hinge", nut, 0.5, metal)]
 
     # lid screws: self-tapping (core diameter, since the thread cuts into the pilot hole), or
-    # DIN 912 socket head screws into heat-set inserts
+    # DIN 912 socket head screws into heat-set inserts (on the lid top, or flush in a counterbore)
     if lay.lid_inserts:
-        zt = lay.z_lid - p.insert_recess  # insert top
+        zt = lay.z_boss - p.insert_recess  # insert top
+        zs = lay.z_screw_seat  # head underside
         for i, (bx, by) in enumerate(lay.boss_xy):
-            scr = cyl_z(p.m3_head_d / 2, lay.H, lay.H + p.m3_head_h, bx, by, seg)
-            scr += cyl_z(p.m3_d / 2, lay.H - p.lid_screw_len, lay.H + 0.01, bx, by, seg)
+            scr = cyl_z(p.m3_head_d / 2, zs, zs + p.m3_head_h, bx, by, seg)
+            scr += cyl_z(p.m3_d / 2, zs - p.lid_screw_len, zs + 0.01, bx, by, seg)
             ins = cyl_z(_insert_r(p), zt - p.insert_len, zt, bx, by, seg)
             ins -= cyl_z(p.m3_d / 2 + 0.01, zt - p.insert_len - 1, zt + 1, bx, by, seg)
             out += [Phantom(f"screw{i}", f"screw{i}", scr, 0.7, metal),
@@ -604,6 +620,16 @@ def phantoms_static(lay: Layout) -> list[Phantom]:
     y0w = lay.by1 + p.tooth_gap + p.tooth_t + 0.5
     out.append(Phantom("wires.led", "wires", box(lay.wire_x - 1.5, y0w, zw - 1.5,
                                                  lay.wire_x + 1.5, lay.in_y1 + 0.01, zw + 1.5)))
+
+    # leads of a turned power source: from its back end along the back wall to the spine side, then forward
+    # along the cell past the rear lid boss, to where they cross the low divider; part of the power source,
+    # so they lie against it, over its full height
+    if lay.power_turned:
+        t = p.power_lead_t
+        x0, x1, y0 = lay.pw_x0, lay.pw_x1, lay.pw_y0
+        y_end = lay.boss_xy[0][1] + lay.boss_d / 2 + 3.0
+        path = polygon([(x0, y0 - t), (x1 + t, y0 - t), (x1 + t, y_end), (x1, y_end), (x1, y0), (x0, y0)])
+        out.append(Phantom("wires.power", "power", prism_z(path, p.floor, p.floor + pw.h)))
 
     # IR receiver
     if p.ir_rx == "back":

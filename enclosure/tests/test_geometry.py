@@ -12,7 +12,7 @@ import trimesh
 import build
 import check
 from params import BOARDS, POWERS, VARIANTS, Layout, Params, variant
-from parts import Builder, beam_cone, bbox, box, teardrop_flat, to_trimesh
+from parts import Builder, antenna_zone, beam_cone, bbox, box, cyl_z, teardrop_flat, to_trimesh
 
 ALL = sorted(VARIANTS)
 
@@ -108,6 +108,10 @@ OPTION_SETS = {
     "inserts": {"lid_fastening": "inserts", "hinge_fastening": "insert"},
     "snaps_hinge_insert_2led_driver": {"lid_fastening": "snaps", "hinge_fastening": "insert", "led_count": 2,
                                        "driver": True},
+    "turned_power": {"power_orient": "y"},
+    "turned_power_snaps": {"power_orient": "y", "lid_fastening": "snaps"},
+    "turned_power_flush_inserts": {"power_orient": "y", "lid_fastening": "inserts", "hinge_fastening": "insert",
+                                   "lid_screw_flush": True},
 }
 
 
@@ -141,7 +145,9 @@ def test_custom_board_length():
 
 @pytest.mark.parametrize("bad", [
     {"board": "esp32"}, {"power": "9v"}, {"lid_fastening": "glue"}, {"ir_rx": "front"}, {"led_count": 3},
-    {"hinge_fastening": "glue"},
+    {"hinge_fastening": "glue"}, {"power_orient": "z"}, {"lid_screw_flush": True},
+    {"lid_screw_flush": True, "lid_fastening": "snaps"},
+    {"lid_screw_flush": True, "lid_fastening": "inserts", "cbore_d": 5.5},
 ])
 def test_invalid_options_raise(bad):
     with pytest.raises(ValueError):
@@ -237,11 +243,13 @@ def test_insert_hardware_list():
 
 
 def test_fastener_checks_run_only_for_insert_variants():
-    got = {r.name: r for r in results("liion_inserts")}
-    for name in FASTENER_CHECKS:
-        assert name in got and got[name].ok, got.get(name)
+    with_inserts = {"liion_inserts", "liion_compact"}
+    for name in with_inserts:
+        got = {r.name: r for r in results(name)}
+        for check_name in FASTENER_CHECKS:
+            assert check_name in got and got[check_name].ok, got.get(check_name)
     for name in ALL:
-        if name != "liion_inserts":
+        if name not in with_inserts:
             assert not {r.name for r in results(name)} & set(FASTENER_CHECKS)
     assert check.fastener_checks(Builder(variant("liion"))) == []
 
@@ -293,6 +301,207 @@ def test_fastener_check_catches_a_shifted_lid_hole():
     b.__dict__["lid"] = b.lid.translate([0.15, 0.0, 0.0])  # override the cached solid
     res = {r.name: r for r in check.fastener_checks(b)}
     assert not res["lid holes line up with the inserts"].ok
+
+
+# --------------------------------------------------------------------------- turned cell, flush lid screws
+
+FLUSH_CHECKS = ("lid screw heads are flush", "lid bosses seat on the tray bosses",
+                "lid counterbores print without supports")
+
+
+def test_compact_variant_layout():
+    lay = Layout(variant("liion_compact"))
+    base = Layout(variant("liion_inserts"))
+    assert (lay.L, lay.W, lay.H) == pytest.approx((71.3, 57.8, 18.4), abs=0.05)
+    assert lay.L * lay.W < base.L * base.W, "the case must get a smaller footprint"
+    assert lay.H == base.H
+    # the 51 mm side of the cell runs along Y, its lead end at the back wall
+    assert (lay.pw_x1 - lay.pw_x0, lay.pw_y1 - lay.pw_y0) == pytest.approx((34.5, 51.0))
+    assert lay.pw_y0 - lay.in_y0 == pytest.approx(lay.p.power_lead_gap)
+    assert lay.spine_x0 - lay.pw_x1 == pytest.approx(lay.p.power_lead_gap)
+    assert lay.z_screw_seat == pytest.approx(15.2)
+    assert lay.z_boss == pytest.approx(13.2)
+    assert lay.z_lid - lay.z_boss == pytest.approx(3.2)
+    assert lay.bolt_len == 20 and lay.hinge_engage == pytest.approx(4.3)
+    # the switch, the button and the nose keep their place relative to the board bay
+    assert lay.sw_yc - lay.in_y1 == pytest.approx(base.sw_yc - base.in_y1)
+    assert (lay.btn_xc - lay.bc_x0, lay.btn_yc - lay.in_y1) == pytest.approx(
+        (base.btn_xc - base.bc_x0, base.btn_yc - base.in_y1))
+    assert lay.nose_x - lay.bc_x0 == pytest.approx(base.nose_x - base.bc_x0)
+
+
+def test_flush_screw_heads_do_not_stick_out():
+    for name, sticks_out in (("liion_compact", 0.0), ("liion_inserts", 3.0)):
+        b = Builder(variant(name))
+        ph = {x.name: x.solid for x in b.static_phantoms}
+        for i in range(len(b.lay.boss_xy)):
+            top = bbox(ph[f"screw{i}"])[1][2]
+            if sticks_out:
+                assert top == pytest.approx(b.lay.H + sticks_out)
+            else:
+                assert b.lay.H - 0.5 <= top <= b.lay.H
+    got = {r.name: r for r in results("liion_compact")}
+    for name in FLUSH_CHECKS:
+        assert name in got and got[name].ok, got.get(name)
+    for name in ALL:
+        if name != "liion_compact":
+            assert not {r.name for r in results(name)} & set(FLUSH_CHECKS)
+
+
+def test_unused_flush_and_lead_parameters_change_nothing():
+    # the counterbore and lead-path parameters must not touch a build that does not use them
+    a = Builder(variant("liion_inserts"))
+    b = Builder(variant("liion_inserts", cbore_d=6.4, cbore_seat=3.0, cbore_sink=0.5, cbore_bridge=False,
+                        power_lead_t=2.0))
+    for part in ("tray", "lid"):
+        ma, mb = getattr(a, part), getattr(b, part)
+        assert ma.volume() == mb.volume()
+        assert ma.num_tri() == mb.num_tri()
+    assert (a.lay.L, a.lay.W, a.lay.H) == (b.lay.L, b.lay.W, b.lay.H)
+    assert {x.name for x in a.static_phantoms} == {x.name for x in b.static_phantoms}
+    assert "wires.power" not in {x.name for x in a.static_phantoms}
+
+
+def test_default_orientation_and_flush_off_keep_the_old_geometry():
+    # liion_inserts as built before power_orient and lid_screw_flush existed (values taken from that commit):
+    # with power_orient="x" and lid_screw_flush=False the new code paths must give the very same parts
+    p = variant("liion_inserts")
+    assert (p.power_orient, p.lid_screw_flush) == ("x", False)
+    b = Builder(p)
+    lay = b.lay
+    assert (lay.L, lay.W, lay.H) == pytest.approx((87.8, 53.8, 18.4), abs=1e-9)
+    assert (lay.pw_x0, lay.pw_x1, lay.pw_y0, lay.pw_y1) == pytest.approx((2.9, 53.9, 2.9, 37.4), abs=1e-9)
+    assert (lay.pw_l, lay.pw_w) == (lay.power.l, lay.power.w) and not lay.power_turned
+    assert lay.spine_x0 == pytest.approx(55.4, abs=1e-9)
+    assert np.asarray(lay.boss_xy) == pytest.approx(np.array([(59.4, 6.4), (59.4, 47.4)]), abs=1e-9)
+    assert not lay.lid_flush
+    assert lay.z_boss == lay.z_lid == pytest.approx(16.4)  # tray bosses up to the lid underside
+    assert lay.z_screw_seat == lay.H  # heads on top of the lid
+    assert lay.boss_tail_depth == pytest.approx(9.5)
+    assert b.tray.volume() == pytest.approx(24010.02742699522, rel=1e-9)
+    assert b.lid.volume() == pytest.approx(10331.719969613476, rel=1e-9)
+    assert (b.tray.num_tri(), b.lid.num_tri()) == (5362, 2404)
+
+
+def test_turned_cell_leads_lie_at_the_back_wall():
+    b = Builder(variant("liion_compact"))
+    lay = b.lay
+    leads = next(x for x in b.static_phantoms if x.name == "wires.power")
+    assert leads.group == "power", "the leads belong to the cell and may touch it"
+    lo, hi = bbox(leads.solid)
+    assert lo[1] == pytest.approx(lay.pw_y0 - lay.p.power_lead_t) and lo[1] > lay.in_y0
+    assert hi[0] == pytest.approx(lay.pw_x1 + lay.p.power_lead_t) and hi[0] < lay.spine_x0
+    assert hi[1] > lay.boss_xy[0][1] + lay.boss_d / 2, "the path runs past the rear lid boss"
+    assert lo[2] == pytest.approx(lay.p.floor) and hi[2] == pytest.approx(lay.p.floor + lay.power.h)
+
+
+def test_turned_cell_keeps_away_from_the_antenna():
+    b = Builder(variant("liion_compact"))
+    cell = next(x for x in b.static_phantoms if x.name == "power")
+    assert check.gap(antenna_zone(b.lay), cell.solid, 30.0) >= 10.0
+
+
+@pytest.mark.parametrize("extra, failing", [
+    ({"lid_screw_len": 12.0}, "inserts: pocket depth fits"),
+    ({"lid_screw_len": 6.0}, "lid screws engage the inserts"),
+    ({"cbore_d": 5.6}, "lid screw heads are flush"),
+    ({"cbore_sink": 0.7}, "lid screw heads are flush"),
+    ({"cbore_seat": 1.0}, "lid bosses seat on the tray bosses"),
+    ({"cbore_d": 6.4}, "lid counterbores print without supports"),  # 0.6 mm wall at the case wall
+    ({"cbore_d": 7.0}, "lid counterbores print without supports"),  # 0.3 mm: thinner than one line
+    ({"cbore_bridge": False}, "lid counterbores print without supports"),  # ring hanging around the hole
+])
+def test_flush_checks_catch_bad_parameters(extra, failing):
+    res = {r.name: r for r in check.fastener_checks(Builder(variant("liion_compact", **extra)))}
+    assert not res[failing].ok, res[failing].line()
+
+
+def test_flush_lid_screw_m3x8_still_fits():
+    # M3×8 still engages the whole insert (M3×12 runs into the floor, see above)
+    res = {r.name: r for r in check.fastener_checks(Builder(variant("liion_compact", lid_screw_len=8.0)))}
+    assert all(r.ok for r in res.values()), [r.line() for r in res.values() if not r.ok]
+
+
+def test_flush_check_catches_a_lid_boss_off_the_tray_boss():
+    b = Builder(variant("liion_compact"))
+    b.__dict__["lid"] = b.lid.translate([0.0, 0.0, 0.3])  # lid sitting 0.3 mm high
+    res = {r.name: r for r in check.fastener_checks(b)}
+    assert not res["lid bosses seat on the tray bosses"].ok
+
+
+def test_counterbore_wall_is_two_lines():
+    res = {r.name: r for r in check.fastener_checks(Builder(variant("liion_compact")))}
+    r = res["lid counterbores print without supports"]
+    assert r.ok and "≥ 0.80 mm" in r.detail, r.line()
+    bad = {r.name: r for r in check.fastener_checks(Builder(variant("liion_compact", cbore_d=7.0)))}
+    assert "counterbore wall 0.30 mm" in bad["lid counterbores print without supports"].detail
+    # nothing else notices the thin wall: the dedicated check is the only guard
+    assert [r.name for r in bad.values() if not r.ok] == ["lid counterbores print without supports"]
+
+
+def test_counterbore_roof_is_a_stepped_bridge():
+    # lid sections in the counterbore outline, going up in print order (down in the assembly) from the seat
+    b = Builder(variant("liion_compact"))
+    lay, p = b.lay, b.p
+    zs, t = lay.z_screw_seat, p.layer
+    assert (p.cbore_d, p.lid_screw_hole, t) == (6.0, 3.4, 0.2)
+    slot_area = 2 * (1.7 * math.sqrt(3.0 ** 2 - 1.7 ** 2) + 3.0 ** 2 * math.asin(1.7 / 3.0))  # 19.25 mm²
+    for bx, by in lay.boss_xy:
+        def void(z):
+            return check.cbore_void_section(b.lid, bx, by, p.cbore_d / 2, z, p.segments)
+        dx, dy, area = void(zs + t / 2)  # the counterbore itself
+        assert (dx, dy) == pytest.approx((6.0, 6.0), abs=1e-6) and area == pytest.approx(math.pi * 9, rel=0.01)
+        for z in (zs - 0.02, zs - t / 2, zs - t + 0.02):  # 1st layer: slot from wall to wall
+            dx, dy, area = void(z)
+            assert (dx, dy) == pytest.approx((6.0, 3.4), abs=1e-6), z
+            assert area == pytest.approx(slot_area, rel=0.01)
+        for z in (zs - t - 0.02, zs - 1.5 * t, zs - 2 * t + 0.02):  # 2nd layer: square
+            dx, dy, area = void(z)
+            assert (dx, dy) == pytest.approx((3.4, 3.4), abs=1e-6), z
+            assert area == pytest.approx(3.4 ** 2, rel=1e-6)
+        dx, dy, area = void(zs - 2.5 * t)  # from the 3rd layer on: the round screw hole
+        assert (dx, dy) == pytest.approx((3.4, 3.4), abs=1e-6)
+        assert area == pytest.approx(math.pi * 1.7 ** 2, rel=0.01)
+
+
+def test_plain_counterbore_roof_fails_the_check():
+    # without the stepped bridge the roof is a ring around the hole; the overhang check takes it for a bridge
+    res = {r.name.split(" (")[0]: r for r in check.run_checks(variant("liion_compact", cbore_bridge=False))}
+    assert res["lid: overhangs > 45°"].ok
+    r = res["lid counterbores print without supports"]
+    assert not r.ok and "1st layer" in r.detail and "3.4 × 3.4" in r.detail, r.line()
+
+
+@pytest.mark.parametrize("dz, what", [(-0.2, "0.20 mm above its seat"), (0.2, "mm³ into the lid")])
+def test_flush_check_catches_a_counterbore_of_the_wrong_depth(dz, what):
+    # the screw phantom stays where the layout puts it; only the lid changes
+    b = Builder(variant("liion_compact"))
+    lay, p = b.lay, b.p
+    zs, lid = lay.z_screw_seat, b.lid
+    for bx, by in lay.boss_xy:
+        if dz < 0:  # deeper: the head hovers over its seat
+            lid -= cyl_z(p.cbore_d / 2, zs + dz, zs + 0.1, bx, by, p.segments)
+        else:  # shallower: the head cuts into the seat
+            lid += (cyl_z(p.cbore_d / 2, zs - 0.1, zs + dz, bx, by, p.segments)
+                    - cyl_z(p.lid_screw_hole / 2, zs - 1, zs + 1, bx, by, p.segments))
+    b.__dict__["lid"] = lid
+    r = {r.name: r for r in check.fastener_checks(b)}["lid screw heads are flush"]
+    assert not r.ok and what in r.detail, r.line()
+    assert "head top 0.2 mm below the lid top" in r.detail, "the head itself has not moved"
+
+
+def test_battery_lead_path_needs_room():
+    # with 0.5 mm at the lead end the cell alone still fits, but its leads do not
+    p = variant("liion_compact", power_lead_gap=0.5)
+    res = {r.name.split(" (")[0]: r for r in check.run_checks(p)}
+    assert not res["clearances"].ok and "battery lead path / case" in res["clearances"].detail
+    assert "power / walls and ribs" not in res["clearances"].detail
+
+
+def test_flush_hardware_list():
+    s = check.hardware_list(Layout(variant("liion_compact")))
+    assert "2 × M3×10 socket head screws (DIN 912), heads flush in the lid" in s
+    assert "flush" not in check.hardware_list(Layout(variant("liion_inserts")))
 
 
 def test_teardrop_flat_bridge_is_short():
