@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from params import VARIANT_NOTES, VARIANTS, Layout, Params, variant
-from parts import PRINT_NOTES, Builder, M, antenna_zone, bbox, beam_cone, box, to_trimesh
+from parts import PRINT_NOTES, Builder, M, antenna_zone, bbox, beam_cone, box, cyl_x, cyl_z, to_trimesh
 
 VOL_TOL = 1e-3  # mm³, numerical noise of boolean ops
 GAP_TOL = 0.02  # mm
@@ -349,9 +349,10 @@ def run_checks(p: Params) -> list[Result]:
     zmin = min(bbox(b.nose(a))[0][2] for a in angles)
     add(Result("nose clears the table", zmin >= 0.0,
                f"lowest point of the nose z = {zmin:.2f} mm (table at z = −{p.foot_protrusion:.1f})"))
+    res += fastener_checks(b)
 
     # beam
-    blockers = [b.tray, b.lid] + [x.solid for x in static if x.group == "hinge" or x.name.startswith("screw")]
+    blockers = [b.tray, b.lid] + [x.solid for x in static if x.group == "hinge" or x.group.startswith("screw")]
     worst_b, worst_a = 0.0, None
     for ang in range(0, 91, 5):
         cone = beam_cone(lay, float(ang))
@@ -387,6 +388,135 @@ def run_checks(p: Params) -> list[Result]:
     add(Result("nose angle to hit the TV sensor", True, _angle_table(lay), level="info"))
     add(Result("hardware", True, hardware_list(lay), level="info"))
     return res
+
+
+def _solid_share(probe: M, part: M) -> float:
+    """Share of the probe's volume filled by the part."""
+    return inter_volume(probe, part) / probe.volume()
+
+
+def _void_xy(window: M, part: M) -> np.ndarray | None:
+    """XY centroid of the empty space of `part` inside `window` (a hole's axis); None: no hole."""
+    void = window - part
+    if void.is_empty() or void.volume() < VOL_TOL:
+        return None
+    return to_trimesh(void).center_mass[:2]
+
+
+def fastener_checks(b: Builder) -> list[Result]:
+    """Heat-set inserts in the lid bosses and/or the right hinge cheek; [] when neither is used."""
+    lay, p = b.lay, b.p
+    if not (lay.lid_inserts or lay.hinge_insert):
+        return []
+    seg = p.segments
+    tray, lid = b.tray, b.lid
+    ri = p.insert_hole_d / 2
+    ph = {x.name: x.solid for x in b.static_phantoms}
+    out: list[Result] = []
+
+    # 1. a ring of insert_wall_min around each pocket, over the insert length (lead-in excluded), is solid
+    shares, walls = [], []
+    if lay.lid_inserts:
+        zt = lay.z_lid - p.insert_recess
+        for i, (bx, by) in enumerate(lay.boss_xy):
+            ring = cyl_z(ri + p.insert_wall_min, zt - p.insert_len, lay.z_lid - p.insert_chamfer, bx, by, seg)
+            ring -= cyl_z(ri + 0.01, zt - p.insert_len - 1, lay.H, bx, by, seg)
+            shares.append((f"boss{i}", _solid_share(ring, tray)))
+        walls.append(f"boss Ø{lay.boss_d:.1f} around a Ø{p.insert_hole_d:.1f} pocket: "
+                     f"{lay.boss_d / 2 - ri:.2f} mm")
+    if lay.hinge_insert:
+        x_r = lay.nose_x + lay.cheek_out_r
+        # inner radius 1.1·r clears the corners of the flat-topped roof
+        ring = cyl_x(ri + p.insert_wall_min, x_r - p.insert_len, x_r - p.insert_chamfer, lay.y_A, lay.z_A, seg)
+        ring -= cyl_x(1.1 * ri, x_r - p.insert_len - 1, x_r + 1, lay.y_A, lay.z_A, seg)
+        shares.append(("cheek", _solid_share(ring, tray)))
+        walls.append(f"cheek around the pocket: {p.cheek_r - ri:.2f} mm")
+    worst = min(s for _, s in shares)
+    out.append(Result("inserts: wall around the pockets", worst >= 0.999,
+                      f"a {p.insert_wall_min:.1f} mm ring around the pocket is "
+                      + ", ".join(f"{n} {s * 100:.1f}%" for n, s in shares)
+                      + " solid (need ≥ 99.9%); " + "; ".join(walls)))
+
+    # 2. pockets fit: the boss tail stays above the floor, the cheek pocket leaves a shoulder
+    fails, info = [], []
+    if lay.lid_inserts:
+        left = lay.z_lid - max(lay.boss_tail_depth, lay.boss_pocket_depth) - p.floor
+        info.append(f"boss: Ø{p.insert_hole_d:.1f} × {lay.boss_pocket_depth:.1f} mm pocket, Ø{p.insert_tail_d:.1f} "
+                    f"tail to {lay.boss_tail_depth:.1f} mm, {left:.1f} mm above the floor (need ≥ 1.0)")
+        if left < 1.0 - 1e-6:
+            fails.append("boss hole reaches the floor")
+        if p.insert_lid_relief < 0:
+            fails.append("insert_lid_relief < 0")
+    if lay.hinge_insert:
+        seat = lay.cheek_t_r - lay.hinge_pocket_depth
+        info.append(f"cheek: {lay.cheek_t_r:.1f} mm thick, {lay.hinge_pocket_depth:.1f} mm pocket, "
+                    f"{seat:.1f} mm shoulder (need ≥ 1.0)")
+        if seat < 1.0 - 1e-6:
+            fails.append("cheek shoulder too thin")
+    if p.insert_recess < 0:
+        fails.append("insert_recess < 0")
+    if p.insert_extra_depth < 0:
+        fails.append("insert_extra_depth < 0")
+    out.append(Result("inserts: pocket depth fits", not fails, "; ".join(fails + info)))
+
+    if lay.lid_inserts:
+        # 3. the lid screws go through the whole insert and stop short of the bottom of the hole
+        below = p.lid_screw_len - p.lid_t - p.insert_recess  # tip below the insert top
+        tips = [bbox(ph[f"screw{i}"])[0][2] for i in range(len(lay.boss_xy))]
+        hole_bottom = lay.z_lid - max(lay.boss_tail_depth, lay.boss_pocket_depth)
+        spare = min(tips) - hole_bottom
+        ok = below >= p.insert_len - 1e-6 and spare >= 0.5 - 1e-6
+        engaged = min(below, p.insert_len)
+        out.append(Result("lid screws engage the inserts", ok,
+                          f"M3×{p.lid_screw_len:.0f}: tip {below:.1f} mm below the insert top, "
+                          f"{engaged:.1f} of {p.insert_len:.1f} mm engaged (need all); "
+                          f"tip {spare:.1f} mm above the tail bottom (need ≥ 0.5)"))
+
+        # 4. lid hole, insert pocket and tail are coaxial; a shank probe clears both parts
+        fails, gaps, dev = [], [], 0.0
+        need_lid = (p.lid_screw_hole - p.m3_d) / 2
+        z_pocket = lay.z_lid - lay.boss_pocket_depth
+        # the shank may end inside the pocket, so the tray gap is only a lower bound; the axis test below
+        # catches an off-centre pocket or tail
+        need_tray = (min(p.insert_tail_d, p.insert_hole_d) - p.m3_d) / 2
+        # z ranges where the lid hole, the insert pocket and the tail hole are plain cylinders
+        spans = [(lid, lay.z_lid + max(p.insert_lid_relief, 0.0) + 0.2, lay.H - 0.2),
+                 (tray, z_pocket + 0.5, lay.z_lid - p.insert_chamfer - 0.2),
+                 (tray, lay.z_lid - lay.boss_tail_depth + 0.2, z_pocket - 0.2)]
+        spans = [s for s in spans if s[2] - s[1] > 0.1]
+        for i, (bx, by) in enumerate(lay.boss_xy):
+            shank = cyl_z(p.m3_d / 2, lay.H - p.lid_screw_len, lay.H + 1, bx, by, seg)
+            g_lid, g_tray = gap(shank, lid, 1.0), gap(shank, tray, 1.0)
+            gaps.append(f"screw{i} {g_lid:.2f} / {g_tray:.2f}")
+            if abs(g_lid - need_lid) > GAP_TOL or g_tray < need_tray - GAP_TOL:
+                fails.append(f"screw{i}: gaps {g_lid:.2f} / {g_tray:.2f}, expected {need_lid:.2f} / "
+                             f"≥ {need_tray:.2f}")
+            rw = lay.boss_d / 2 - 0.2
+            axes = [_void_xy(cyl_z(rw, z0, z1, bx, by, seg), part) for part, z0, z1 in spans]
+            if any(a is None for a in axes):
+                fails.append(f"screw{i}: lid hole, insert pocket or tail missing")
+                continue
+            dev = max([dev] + [float(np.hypot(*(a - axes[0]))) for a in axes[1:]])
+        if dev > 0.01:
+            fails.append(f"lid hole, insert pocket and tail axes {dev:.3f} mm apart")
+        out.append(Result("lid holes line up with the inserts", not fails,
+                          "; ".join(fails) if fails else
+                          f"M3 shank to lid / tray: {', '.join(gaps)} mm (expected {need_lid:.2f} / "
+                          f"≥ {need_tray:.2f}); lid hole, pocket and tail axes within {dev:.3f} mm"))
+
+    if lay.hinge_insert:
+        # 5. the hinge bolt has enough thread in the insert and does not stick out far (measured on the
+        #    phantoms; the insert is flush with the right cheek face)
+        tip_x = bbox(ph["hinge.bolt"])[1][0]
+        ins_x0, face_x = bbox(ph["hinge.insert"])[:, 0]
+        eng = min(tip_x, face_x) - ins_x0
+        out_t = tip_x - face_x
+        ok = eng >= p.hinge_engage_min - 1e-6 and out_t <= p.hinge_protrusion_max + 1e-6
+        tip = f"tip {out_t:.1f} mm past the cheek face" if out_t > 1e-6 else f"tip {-out_t:.1f} mm below the cheek face"
+        out.append(Result("hinge bolt engages the insert", ok,
+                          f"M3×{lay.bolt_len:.0f}: {max(eng, 0.0):.1f} mm of {p.insert_len:.1f} in the insert "
+                          f"(need ≥ {p.hinge_engage_min:.1f}), {tip} (limit {p.hinge_protrusion_max:.0f} past)"))
+    return out
 
 
 def _center_of_mass(b: Builder) -> Result:
@@ -456,9 +586,20 @@ def _angle_table(lay: Layout) -> str:
 
 def hardware_list(lay: Layout) -> str:
     p = lay.p
-    s = f"M3×{lay.bolt_len:.0f} bolt (ISO 4762 / DIN 912) + M3 nyloc nut (DIN 985) for the nose"
+    n_ins = (len(lay.boss_xy) if lay.lid_inserts else 0) + (1 if lay.hinge_insert else 0)
+    s = ""
+    if n_ins:
+        s = (f"{n_ins} brass heat-set insert{'s' if n_ins > 1 else ''} M3 × {p.insert_len:g} × "
+             f"OD {p.insert_od:g}; ")
+    if lay.hinge_insert:
+        s += (f"M3×{lay.bolt_len:.0f} socket head screw (DIN 912) into a heat-set insert, no nut, for the nose "
+              f"(threadlocker or an M3 spring washer recommended)")
+    else:
+        s += f"M3×{lay.bolt_len:.0f} bolt (ISO 4762 / DIN 912) + M3 nyloc nut (DIN 985) for the nose"
     if lay.snaps:
         s += "; lid: 3 snap hooks"
+    elif lay.lid_inserts:
+        s += f"; lid: {len(lay.boss_xy)} × M3×{p.lid_screw_len:.0f} socket head screws (DIN 912)"
     else:
         s += f"; lid: 2 self-tapping screws for plastic, 3 × {p.lid_screw_len:.0f} mm pan head"
     s += f"; 4 stick-on feet Ø{p.foot_d:.0f} mm, ~{p.foot_depth + p.foot_protrusion:.0f} mm thick"

@@ -116,7 +116,9 @@ class Params:
     power: str = "aa3"
     board_overrides: dict = field(default_factory=dict)
     power_overrides: dict = field(default_factory=dict)
-    lid_fastening: str = "screws"  # "screws" (2 self-tapping M3) | "snaps" (3 snap hooks)
+    lid_fastening: str = "screws"  # "screws" (2 self-tapping M3) | "inserts" (2 M3 into heat-set
+    #                                inserts in the bosses) | "snaps" (3 snap hooks)
+    hinge_fastening: str = "nut"  # "nut" (M3 bolt + nyloc nut) | "insert" (heat-set insert in the right cheek)
     ir_rx: str | None = None  # None | "back" (window in the back wall) | "lid" (in the lid)
     driver: bool = False  # slot for a perfboard transistor driver
     led_count: int = 1  # 1 or 2 LEDs in the nose
@@ -272,6 +274,24 @@ class Params:
     nut_pocket_gap: float = 0.3
     hinge_bolt_len: float | None = None  # None: shortest standard length that fits
 
+    # --- heat-set inserts (M3 × 5 × OD 5, knurled brass) ------------------------------------------
+    insert_len: float = 5.0
+    insert_od: float = 5.0
+    insert_hole_d: float = 4.6  # pocket for the insert: 4.7 if it will not start, 4.5 if it is loose
+    insert_extra_depth: float = 0.3  # pocket deeper than the insert (room for displaced plastic)
+    insert_chamfer: float = 0.4  # lead-in at the mouth (a cone in the bosses, a step in the cheek)
+    insert_recess: float = 0.2  # insert top below the boss top
+    insert_boss_d: float = 8.0  # lid boss for an insert (the spine widens to match)
+    insert_wall_min: float = 1.6  # plastic around the pocket (the knurls cut ~0.2 mm of it)
+    insert_seat: float = 1.2  # shoulder behind the cheek pocket, on the knuckle side
+    insert_tail_d: float = 3.4  # clearance hole for the screw tip below the boss insert
+    insert_tail_extra: float = 1.5  # tail hole depth past the screw tip
+    insert_lid_relief_d: float = 6.0  # relief on the lid underside around the screw hole, for
+    insert_lid_relief: float = 0.3  #   plastic pushed up while the insert went in
+    hinge_engage_min: float = 4.0  # thread length the hinge bolt must have in the insert
+    hinge_protrusion_max: float = 3.0  # how far the hinge bolt may stick out past the insert cheek
+    insert_mass: float = 0.5
+
     # --- IR receiver (envelope of VS1838B / TSOP38238) -------------------------------------------
     ir_w: float = 6.4
     ir_h: float = 7.4
@@ -323,6 +343,7 @@ VARIANTS: dict[str, dict] = {
     "li18650": {"power": "li18650"},
     "full": {"ir_rx": "back", "driver": True, "led_count": 2, "lid_fastening": "snaps"},
     "xiao_ir_lid": {"board": "xiao", "power": "li18650", "ir_rx": "lid", "driver": True},
+    "liion_inserts": {"power": "lipo103450", "lid_fastening": "inserts", "hinge_fastening": "insert"},
 }
 
 VARIANT_NOTES: dict[str, str] = {
@@ -333,10 +354,11 @@ VARIANT_NOTES: dict[str, str] = {
     "li18650": "SuperMini/nice!nano + 18650 holder",
     "full": "SuperMini + 3×AA + IR receiver in the back wall + driver + 2 LEDs, snap lid",
     "xiao_ir_lid": "XIAO + 18650 + IR receiver in the lid + driver",
+    "liion_inserts": "SuperMini/nice!nano + LiPo 103450, M3 heat-set inserts (lid and hinge)",
 }
 
 # Variants that build.py writes by default (all are checked and tested).
-BUILD_DEFAULT = ("default", "xiao", "liion")
+BUILD_DEFAULT = ("default", "xiao", "liion", "liion_inserts")
 
 
 def variant(name: str, **extra) -> Params:
@@ -351,8 +373,10 @@ class Layout:
             raise ValueError(f"unknown board {p.board!r}, known: {sorted(BOARDS)}")
         if p.power not in POWERS:
             raise ValueError(f"unknown power {p.power!r}, known: {sorted(POWERS)}")
-        if p.lid_fastening not in ("screws", "snaps"):
-            raise ValueError("lid_fastening must be 'screws' or 'snaps'")
+        if p.lid_fastening not in ("screws", "inserts", "snaps"):
+            raise ValueError("lid_fastening must be 'screws', 'inserts' or 'snaps'")
+        if p.hinge_fastening not in ("nut", "insert"):
+            raise ValueError("hinge_fastening must be 'nut' or 'insert'")
         if p.ir_rx not in (None, "back", "lid"):
             raise ValueError("ir_rx must be None, 'back' or 'lid'")
         if p.led_count not in (1, 2):
@@ -363,6 +387,11 @@ class Layout:
         pw = self.power = replace(POWERS[p.power], **p.power_overrides)
         w = p.wall
         self.snaps = p.lid_fastening == "snaps"
+        self.lid_inserts = p.lid_fastening == "inserts"
+        self.hinge_insert = p.hinge_fastening == "insert"
+        # an insert needs a thicker boss; the spine widens so the boss never overhangs it
+        self.boss_d = p.insert_boss_d if self.lid_inserts else p.boss_d
+        self.spine_w = p.spine_w if self.snaps else max(p.spine_w, self.boss_d)
 
         # --- heights
         self.z_floor = p.floor
@@ -378,7 +407,7 @@ class Layout:
         self.pw_x0 = w + gap_left
         self.pw_x1 = self.pw_x0 + pw.l
         self.spine_x0 = self.pw_x1 + p.power_lead_gap
-        self.spine_x1 = self.spine_x0 + p.spine_w
+        self.spine_x1 = self.spine_x0 + self.spine_w
         self.has_aux = p.ir_rx is not None or p.driver
         self.aux_x0 = self.spine_x1
         self.aux_x1 = self.aux_x0 + (p.aux_w if self.has_aux else 0.0)
@@ -441,16 +470,41 @@ class Layout:
         self.y_A = self.W + p.nose_back_gap + p.knuckle_r
         self.z_A = p.nose_axis_z if p.nose_axis_z is not None else min(13.0, self.H - p.cheek_r - 0.5)
         self.cheek_in = self.knuckle_w / 2 + p.hinge_gap  # nose centre to the inner cheek face
-        self.cheek_out = self.cheek_in + p.cheek_t
+        self.cheek_out = self.cheek_in + p.cheek_t  # left cheek (bolt head side)
+        # right cheek: thicker with an insert, so a blind pocket leaves a shoulder behind it
+        if self.hinge_insert:
+            self.cheek_t_r = max(p.cheek_t, p.insert_len + p.insert_extra_depth + p.insert_seat)
+            self.cheek_out_r = self.cheek_in + self.cheek_t_r
+        else:
+            self.cheek_t_r = p.cheek_t
+            self.cheek_out_r = self.cheek_out
+        self.hinge_pocket_depth = p.insert_len + p.insert_extra_depth  # from the right cheek face
+        self.hinge_stack = self.cheek_out + self.cheek_out_r  # outer face to outer face
         self.u_front = p.led_step_u + p.led_grip
         self.tube_r = p.led_channel_d / 2 + p.tube_wall
         self.led_xs = tuple((i - (p.led_count - 1) / 2) * p.led_pitch for i in range(p.led_count))
         self.wire_hole_d = p.led_wire_hole_d + (1.0 if p.led_count > 1 else 0.0)
-        need = 2 * self.cheek_out - p.nut_pocket_depth + p.m3_nut_h + 0.5
+        if self.hinge_insert:
+            # the insert is flush with the right cheek face; the bolt must reach hinge_engage_min into it
+            need = self.hinge_stack - p.insert_len + p.hinge_engage_min
+        else:
+            need = 2 * self.cheek_out - p.nut_pocket_depth + p.m3_nut_h + 0.5
         if p.hinge_bolt_len is not None:
             self.bolt_len = p.hinge_bolt_len
         else:
             self.bolt_len = next(n for n in (12, 16, 20, 25, 30, 35, 40, 45, 50) if n >= need)
+        if self.hinge_insert:
+            out = self.bolt_len - self.hinge_stack
+            if p.hinge_bolt_len is None and out > p.hinge_protrusion_max:
+                # standard lengths step by 5 mm above 20: rather than let the next one stick out, thicken
+                # the right cheek (the insert stays flush with its face) so the tip ends flush
+                self.cheek_t_r += out
+                self.cheek_out_r += out
+                self.hinge_stack += out
+            self.hinge_engage = min(self.bolt_len, self.hinge_stack) - (self.hinge_stack - p.insert_len)
+            self.hinge_protrusion = max(0.0, self.bolt_len - self.hinge_stack)  # past the right cheek face
+        else:
+            self.hinge_engage = self.hinge_protrusion = None
 
         # --- IR receiver and driver (aux bay)
         self.aux_xc = (self.aux_x0 + self.aux_x1) / 2
@@ -467,8 +521,8 @@ class Layout:
         self.diode_x = (self.spine_x0 + p.divider_t + self.spine_x1) / 2
         self.diode_z = p.floor + p.diode_d / 2 + 0.5
         r, hl = p.diode_d / 2, p.diode_l / 2
-        y_lo = self.in_y0 + (p.boss_d + 1.0 if not self.snaps else 1.0) + hl
-        y_hi = self.in_y1 - (p.boss_d + 1.0 if not self.snaps else 1.0) - hl
+        y_lo = self.in_y0 + (self.boss_d + 1.0 if not self.snaps else 1.0) + hl
+        y_hi = self.in_y1 - (self.boss_d + 1.0 if not self.snaps else 1.0) - hl
 
         def _score(yc):
             lo = (self.diode_x - r, yc - hl, self.diode_z - r)
@@ -482,8 +536,11 @@ class Layout:
 
         # --- lid screw bosses
         sx = (self.spine_x0 + self.spine_x1) / 2
-        r = p.boss_d / 2
+        r = self.boss_d / 2
         self.boss_xy = ((sx, self.in_y0 + r), (sx, self.in_y1 - r))
+        # insert in a boss: pocket from the boss top, then a clearance tail for the screw tip
+        self.boss_pocket_depth = p.insert_len + p.insert_recess + p.insert_extra_depth
+        self.boss_tail_depth = p.lid_screw_len - p.lid_t + p.insert_tail_extra
 
         # --- feet
         fi = p.foot_inset

@@ -18,7 +18,7 @@ python3 -m venv .venv
 
 | Command | What it does |
 |---|---|
-| `.venv/bin/python build.py` | writes STL files for `default`, `xiao`, `liion` into `out/<variant>/` |
+| `.venv/bin/python build.py` | writes STL files for `default`, `xiao`, `liion`, `liion_inserts` into `out/<variant>/` |
 | `.venv/bin/python build.py --all` | every variant |
 | `.venv/bin/python build.py --variant aaa` | one variant (the option can be repeated) |
 | `.venv/bin/python check.py` | checks every variant, prints a report, exits with 1 on failure |
@@ -38,6 +38,7 @@ VARIANTS = {
     "xiao": {"board": "xiao"},
     "liion": {"power": "lipo103450"},
     ...
+    "liion_inserts": {"power": "lipo103450", "lid_fastening": "inserts", "hinge_fastening": "insert"},
 }
 ```
 
@@ -57,9 +58,10 @@ Power presets (`POWERS`):
 | `lipo103450` | flat LiPo 103450 with protection board | 51 × 34.5 × 10.5 (+1 mm headroom) | Li-ion, charged by the board over USB-C |
 | `li18650` | 1×18650 holder with leads | 76 × 21 × 19 | Li-ion, charged by the board over USB-C |
 
-The boards charge a single Li-ion cell through their battery pads (SuperMini / nice!nano at about 100 mA,
-XIAO at 50 or 100 mA). Use a cell with a protection circuit. Alkaline or NiMH packs must not see that charge
-current, which is why AA/AAA builds have the series diode.
+The boards charge a single Li-ion cell through their battery pads (SuperMini / nice!nano at about 100 mA, not
+measured on every clone; XIAO at 50 or 100 mA). Use a cell with a protection circuit. Alkaline or NiMH packs must
+not see that charge current, which is why AA/AAA builds have the series diode. Li-ion firmware and safety rules:
+[power.md](../hardware/power.md#li-ion-supermini).
 
 To make your own combination, add an entry to `VARIANTS`:
 
@@ -142,7 +144,8 @@ in place. The divider to the right is full height only at its ends, so leads can
 
 | Parameter | Values | Effect |
 |---|---|---|
-| `lid_fastening` | `"screws"` (default), `"snaps"` | two self-tapping screws into bosses between the bays, or three snap hooks |
+| `lid_fastening` | `"screws"` (default), `"inserts"`, `"snaps"` | two self-tapping screws into bosses between the bays; two M3 × 10 socket head screws (DIN 912) into M3 × 5 × OD 5 heat-set inserts in Ø8 mm bosses (`insert_boss_d`; the spine widens to match, so the case gets 1.5 mm longer); or three snap hooks |
+| `hinge_fastening` | `"nut"` (default), `"insert"` | the hinge bolt ends in a nyloc nut in a hex pocket of the right cheek, or threads into a heat-set insert pressed into the right cheek from outside; the right cheek is then 6.5 mm thick (insert + `insert_extra_depth` + `insert_seat`), and the bolt length is picked so it engages at least `hinge_engage_min` (4 mm) of the insert: M3 × 20, or M3 × 30 for two LEDs (sticking out 2.8 mm). If the next standard length would stick out more than `hinge_protrusion_max` (3 mm), the right cheek gets thicker instead, so the tip ends flush |
 | `ir_rx` | `None` (default), `"back"`, `"lid"` | IR receiver for learning codes from the original remote: a Ø6 mm window in the back wall (receiver stands up, lens facing the user) or in the lid (receiver lies on its back, lens up) |
 | `driver` | `False` (default), `True` | slots for a 15 × 10 mm perfboard that stands upright, components ≤ 6 mm on one side |
 | `led_count` | 1 (default), 2 | wider nose with two LEDs 7 mm apart (`led_pitch`) for more range; drive them through the transistor driver |
@@ -180,6 +183,9 @@ The check report has a table with the angle you need for a given sensor height a
 | `sw_gap`, `sw_slot_gap` | 0.15, 0.3 | switch in its pocket, lever in its slot |
 | `led_bore` | 5.1 | grip for the 5 mm LED body |
 | `m3_hole`, `pilot_d` | 3.2, 2.5 | hinge bolt hole, lid screw pilot hole |
+| `insert_hole_d` | 4.6 | pocket for a heat-set insert with OD 5 mm: 4.7 if the insert will not start, 4.5 if it ends up loose |
+| `insert_boss_d` | 8.0 | lid boss around an insert; `check.py` wants `insert_wall_min` (1.6 mm) of plastic around the pocket |
+| `insert_recess` | 0.2 | insert top below the boss top, so the lid sits on plastic, not on brass |
 
 If your printer prints holes small or parts fat, raise the gaps by 0.1 mm rather than scaling the model.
 
@@ -209,7 +215,12 @@ overhang check accepts.
 - the nose never goes below the bottom of the case;
 - the USB-C receptacle face is no more than 0.3 mm behind the plug recess, so the cable seats fully;
 - no metal part comes closer than 4 mm to the antenna end of the board (2.5 mm for the small diode);
-- with the batteries' mass included, the centre of mass is at least 8 mm inside the outline of the feet.
+- with the batteries' mass included, the centre of mass is at least 8 mm inside the outline of the feet;
+- with heat-set inserts (`lid_fastening="inserts"`, `hinge_fastening="insert"`): every pocket has at least
+  `insert_wall_min` of plastic around it over the insert length; the boss hole stays at least 1 mm above the
+  floor and the cheek pocket leaves at least 1 mm of shoulder; the lid screws go through the whole insert and
+  stop at least 0.5 mm short of the bottom of the hole; the lid holes, insert pockets and tail holes are
+  coaxial; the hinge bolt engages at least `hinge_engage_min` of its insert and sticks out no more than 3 mm.
 
 ## Layout and coordinates
 
@@ -230,6 +241,8 @@ in front of that corner.
   from the corner of the antenna end, and the lid finger sits right above it.
 - The friction hinge relies on the bolt clamping the cheeks; on very smooth PLA a paper or rubber washer
   between the nose and a cheek adds grip.
+- With `hinge_fastening="insert"` nothing locks the hinge bolt (there is no nyloc nut), so turning the nose can
+  slowly loosen it. Put a drop of threadlocker on the last few threads, or an M3 spring washer under the head.
 - The battery holder has 0.5 mm of play under the lid; a thin foam pad stops it rattling.
 - Only bare IR receivers fit, not receiver modules soldered to a small PCB.
 - 18650 holders come 17.7–21.5 mm tall; above about 20 mm the case exceeds 25 mm and `check.py` reports it.
