@@ -64,6 +64,9 @@ public struct BlasterStatus: Equatable, Sendable {
     public var isBatteryLow: Bool
     public var isLearning: Bool
     public var isExternallyPowered: Bool
+    /// The bridge runs on a rechargeable Li-ion cell, charged over USB (flags bit5, firmware 2.1+).
+    /// Older firmware sends 0, so those bridges read as replaceable batteries.
+    public var isRechargeable: Bool
     public var batteryMillivolts: Int
     public var queueFree: Int
     public var lastError: UInt8
@@ -81,6 +84,7 @@ public struct BlasterStatus: Equatable, Sendable {
         isBatteryLow = bytes[1] & 0x04 != 0
         isLearning = bytes[1] & 0x08 != 0
         isExternallyPowered = bytes[1] & 0x10 != 0
+        isRechargeable = bytes[1] & 0x20 != 0
         batteryMillivolts = Int(bytes[2]) | Int(bytes[3]) << 8
         queueFree = Int(bytes[4])
         lastError = bytes[5]

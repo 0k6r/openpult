@@ -302,6 +302,16 @@ static void test_status_encoding(void)
 	irp_status_encode(&st, out);
 	CHECK_MEM(out, expected, IRP_STATUS_LEN);
 
+	const struct irp_status li_ion = {
+		.flags = IRP_FLAG_RECHARGEABLE | IRP_FLAG_BATTERY_LOW,
+		.battery_mv = 3400,
+		.caps = IRP_CAP_PLAY,
+	};
+
+	irp_status_encode(&li_ion, out);
+	CHECK_EQ(out[1], 0x24);
+	CHECK_EQ(out[2] | (out[3] << 8), 3400);
+
 	CHECK_EQ(irp_uptime_min(0), 0);
 	CHECK_EQ(irp_uptime_min(59999), 0);
 	CHECK_EQ(irp_uptime_min(60000), 1);

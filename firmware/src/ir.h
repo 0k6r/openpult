@@ -26,6 +26,13 @@ uint8_t ir_command(const uint8_t *data, uint16_t len, unsigned int *actions);
 /* Ends learning without a capture (the requesting client went away). */
 void ir_learn_cancel(void);
 
+/*
+ * Before power-off: clears the queue and ends learning like STOP, then waits (up to
+ * 1.2 s) for the section on air to finish, leaving the output inactive and the
+ * receiver unpowered. Call it once no command can arrive any more.
+ */
+void ir_shutdown(void);
+
 bool ir_transmitting(void);
 bool ir_learning(void);
 uint8_t ir_queue_free(void);

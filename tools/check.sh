@@ -20,8 +20,14 @@ for arg in "$@"; do
   esac
 done
 
-# Keep in sync with the matrix in .github/workflows/ci.yml.
-BOARDS=(promicro_nrf52840/nrf52840/uf2 xiao_ble/nrf52840 adafruit_feather_nrf52840/nrf52840/uf2 nrf52840dongle/nrf52840)
+# Keep in sync with the matrix in .github/workflows/ci.yml: board|variant|Kconfig fragment for EXTRA_CONF_FILE.
+FIRMWARE_TARGETS=(
+  "promicro_nrf52840/nrf52840/uf2||"
+  "promicro_nrf52840/nrf52840/uf2|liion|liion.conf"
+  "xiao_ble/nrf52840||"
+  "adafruit_feather_nrf52840/nrf52840/uf2||"
+  "nrf52840dongle/nrf52840||"
+)
 IRDB_COMMIT=d126fb1b6f1e114c52b4a8c19839ea65e3a9c24d   # IRDBPin.commit in the app
 
 SCRATCH="${OPENPULT_CHECK_DIR:-$PWD/build/check}"
@@ -92,13 +98,16 @@ zephyr_env() {
 
 firmware_builds() {
   zephyr_env || return 1
-  local board name failed=0
-  for board in "${BOARDS[@]}"; do
-    name="${board%%/*}"
-    echo "west build $board (release, debug)"
-    west build -p -b "$board" -d "$SCRATCH/fw-$name" firmware >"$SCRATCH/fw-$name.log" 2>&1 ||
+  local target board variant conf name release failed=0
+  for target in "${FIRMWARE_TARGETS[@]}"; do
+    IFS='|' read -r board variant conf <<<"$target"
+    name="${board%%/*}${variant:+-$variant}"
+    release=()
+    if [[ -n $conf ]]; then release=(-- "-DEXTRA_CONF_FILE=$conf"); fi
+    echo "west build $board${conf:+ + $conf} (release, debug)"
+    west build -p -b "$board" -d "$SCRATCH/fw-$name" firmware ${release[@]+"${release[@]}"} >"$SCRATCH/fw-$name.log" 2>&1 ||
       { tail -20 "$SCRATCH/fw-$name.log"; failed=1; }
-    west build -p -b "$board" -d "$SCRATCH/fw-$name-debug" firmware -- -DEXTRA_CONF_FILE=debug.conf \
+    west build -p -b "$board" -d "$SCRATCH/fw-$name-debug" firmware -- "-DEXTRA_CONF_FILE=${conf:+$conf;}debug.conf" \
       >"$SCRATCH/fw-$name-debug.log" 2>&1 || { tail -20 "$SCRATCH/fw-$name-debug.log"; failed=1; }
   done
   return $failed

@@ -64,6 +64,12 @@ west build -p -b promicro_nrf52840/nrf52840/uf2 -d firmware/build firmware
 
 Output: `firmware/build/zephyr/zephyr.uf2` (the dongle uses `zephyr.hex`). Flashing: [flash.md](flash.md).
 
+A SuperMini on a Li-ion cell ([power.md](../hardware/power.md#li-ion-supermini)) needs `liion.conf` on top:
+
+```sh
+west build -p -b promicro_nrf52840/nrf52840/uf2 -d firmware/build firmware -- -DEXTRA_CONF_FILE=liion.conf
+```
+
 `-p` (pristine) is only needed when you switch boards or configuration files; plain `west build -d firmware/build`
 rebuilds incrementally.
 
@@ -75,8 +81,10 @@ west build -p -b promicro_nrf52840/nrf52840/uf2 -d firmware/build-debug firmware
 
 Adds a USB serial console with logs (`CONFIG_LOG`, Bluetooth at info level, the firmware at debug level),
 assertions, and lights the board LED while IR is transmitted. `firmware/CMakeLists.txt` adds `debug.overlay`
-automatically, which turns the USB controller back on. The debug build draws milliamps in idle (USB, logging) — use
-it on the bench, not on batteries.
+automatically whenever `debug.conf` is in the list, which turns the USB controller back on. The debug build draws
+milliamps in idle (USB, logging) — use it on the bench, not on batteries.
+
+For the Li-ion build list both files, quoted: `-DEXTRA_CONF_FILE="liion.conf;debug.conf"`.
 
 Logs appear about 4 s after reset:
 
@@ -96,8 +104,8 @@ screen /dev/cu.usbmodem* 115200      # macOS; Linux: /dev/ttyACM0
 ## 4. Host tests
 
 The OS-independent part (blob parser, fragment reassembly, press queue and HOLD rules, SIRC builder, carrier
-quantisation, capture encoding, Status encoding, battery curves) is tested with the system C compiler, AddressSanitizer
-and UBSan, against the shared vectors in `testdata/ir_vectors.json`:
+quantisation, capture encoding, Status encoding, battery curves, the Li-ion cutoff decision) is tested with the
+system C compiler, AddressSanitizer and UBSan, against the shared vectors in `testdata/ir_vectors.json`:
 
 ```sh
 make -C firmware/tests/host test
@@ -114,6 +122,7 @@ firmware/
   PROTOCOL.md                BLE protocol (contract with the app)
   CMakeLists.txt, Kconfig    application, CONFIG_OPENPULT_* options
   prj.conf, debug.conf       production / debug configuration
+  liion.conf                 SuperMini on a Li-ion cell (EXTRA_CONF_FILE)
   VERSION                    firmware version (DIS Firmware Revision)
   boards/                    one overlay (+ optional .conf) per board
   dts/                       openpult,ir-bridge binding, shared overlay part
@@ -122,7 +131,7 @@ firmware/
     main.c                   start-up, Status, battery, capture delivery
     ble.c                    GATT service, advertising, pairing policy, timeouts
     ir.c                     command handling, transmit scheduling, learning
-    battery.c                SAADC measurement
+    battery*.c               SAADC measurement, charge curves, Li-ion cutoff decision
     ir_hal.h                 transmitter/receiver backend interface
     hal/nrf/                 nRF52 backend: PWM streaming, GPIOTE + TIMER capture
   tests/host/                host tests

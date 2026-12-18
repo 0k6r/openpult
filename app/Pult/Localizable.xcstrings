@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "%@ · batteries %@" : {
-      "comment" : "Bridge status line. The first %@ is the connection status, the second the battery level, e.g. 80%.",
+      "comment" : "Bridge status line, replaceable batteries. The first %@ is the connection status, the second the battery level, e.g. 80%.",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
@@ -13,12 +13,34 @@
       }
     },
     "%@ · batteries low" : {
-      "comment" : "Bridge status line. %@ is the connection status.",
+      "comment" : "Bridge status line, replaceable batteries. %@ is the connection status.",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ · батарейки садятся"
+          }
+        }
+      }
+    },
+    "%@ · battery %@" : {
+      "comment" : "Bridge status line, rechargeable battery. The first %@ is the connection status, the second the battery level, e.g. 80%.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · аккумулятор %@"
+          }
+        }
+      }
+    },
+    "%@ · battery low" : {
+      "comment" : "Bridge status line, rechargeable battery. %@ is the connection status.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · аккумулятор садится"
           }
         }
       }
@@ -145,11 +167,23 @@
       }
     },
     "Batteries" : {
+      "comment" : "Bridge sheet row: charge of the bridge's replaceable batteries.",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Батарейки"
+          }
+        }
+      }
+    },
+    "Battery" : {
+      "comment" : "Bridge sheet row: charge of the bridge's rechargeable battery.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Аккумулятор"
           }
         }
       }
@@ -887,16 +921,6 @@
         }
       }
     },
-    "Insert the batteries and turn on the bridge with its switch." : {
-      "localizations" : {
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вставьте батарейки и включите приставку выключателем."
-          }
-        }
-      }
-    },
     "Installed on" : {
       "localizations" : {
         "ru" : {
@@ -1414,6 +1438,17 @@
         }
       }
     },
+    "Power Source" : {
+      "comment" : "Bridge sheet row for a bridge powered from USB (e.g. a dongle); its value is \"USB\".",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Питание"
+          }
+        }
+      }
+    },
     "Pre-Shared Key" : {
       "comment" : "Pairing method segment. Sony's term; keep it in English inside sentences.",
       "localizations" : {
@@ -1904,11 +1939,23 @@
       }
     },
     "The batteries are running low. Replace all three at once." : {
+      "comment" : "Bridge sheet footer, replaceable batteries (the bridge takes three AA cells).",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Батарейки скоро сядут — замените все три сразу."
+          }
+        }
+      }
+    },
+    "The battery is running low. Charge the bridge over USB; if it has a power switch, keep it on while charging." : {
+      "comment" : "Bridge sheet footer, rechargeable battery. Boards differ in USB connector, and not all have a power switch; those that do charge only while it is on.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Аккумулятор скоро сядет — зарядите приставку через USB. Если у неё есть выключатель, не выключайте её во время зарядки."
           }
         }
       }
@@ -2141,6 +2188,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Включите Bluetooth в Пункте управления."
+          }
+        }
+      }
+    },
+    "Turn on the bridge with its switch (put batteries in first) or plug it into USB. A rechargeable bridge charges only while it's on." : {
+      "comment" : "Setup step 1. A bridge runs on replaceable batteries behind its power switch, on a rechargeable battery (it charges over USB only while switched on), or straight from USB without a switch.",
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включите приставку выключателем (сначала вставьте батарейки) или подключите её к USB. Приставка с аккумулятором заряжается, только когда включена."
           }
         }
       }

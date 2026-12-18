@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the release files on your computer and publishes a GitHub release with the free `gh` CLI.
 # The files are named like the artifacts of .github/workflows/ci.yml:
-#   openpult-<board>-release.uf2 / -debug.uf2 (the nRF52840 Dongle: .hex), openpult-enclosure-stl.zip
+#   openpult-<board>[-<variant>]-release.uf2 / -debug.uf2 (the nRF52840 Dongle: .hex), openpult-enclosure-stl.zip
+#   (variant liion: the SuperMini with a Li-ion cell, firmware/liion.conf)
 #
 #   git tag -a v0.2.0 -m "openpult v0.2.0" && git push origin v0.2.0
 #   tools/release.sh v0.2.0 [--prerelease] [--draft]
@@ -57,15 +58,27 @@ activate="${ZEPHYR_VENV:-$HOME/zephyrproject/.venv}/bin/activate"
 if [[ -f "$activate" ]]; then source "$activate"; fi
 command -v west >/dev/null || fail "west not found: see docs/firmware/build.md"
 
-# Keep in sync with the matrix in .github/workflows/ci.yml.
-for board in promicro_nrf52840/nrf52840/uf2 xiao_ble/nrf52840 adafruit_feather_nrf52840/nrf52840/uf2 nrf52840dongle/nrf52840; do
-  name="${board%%/*}"
+# Keep in sync with the matrix in .github/workflows/ci.yml: board|variant|Kconfig fragment for EXTRA_CONF_FILE.
+FIRMWARE_TARGETS=(
+  "promicro_nrf52840/nrf52840/uf2||"
+  "promicro_nrf52840/nrf52840/uf2|liion|liion.conf"
+  "xiao_ble/nrf52840||"
+  "adafruit_feather_nrf52840/nrf52840/uf2||"
+  "nrf52840dongle/nrf52840||"
+)
+for target in "${FIRMWARE_TARGETS[@]}"; do
+  IFS='|' read -r board variant conf <<<"$target"
+  name="${board%%/*}${variant:+-$variant}"
   for kind in release debug; do
-    echo "Building firmware: $board ($kind)"
+    echo "Building firmware: $board${conf:+ + $conf} ($kind)"
     extra=()
-    if [[ $kind == debug ]]; then extra=(-- -DEXTRA_CONF_FILE=debug.conf); fi
+    if [[ $kind == debug ]]; then
+      extra=(-- "-DEXTRA_CONF_FILE=${conf:+$conf;}debug.conf")
+    elif [[ -n $conf ]]; then
+      extra=(-- "-DEXTRA_CONF_FILE=$conf")
+    fi
     west build -p -b "$board" -d "$OUT/$name-$kind" firmware ${extra[@]+"${extra[@]}"} >"$OUT/$name-$kind.log" 2>&1 ||
-      { tail -20 "$OUT/$name-$kind.log"; fail "firmware build failed: $board ($kind)"; }
+      { tail -20 "$OUT/$name-$kind.log"; fail "firmware build failed: $board${conf:+ + $conf} ($kind)"; }
     for ext in uf2 hex; do
       file="$OUT/$name-$kind/zephyr/zephyr.$ext"
       # UF2 boards ship the .uf2; the Dongle (nrfutil) ships the .hex.

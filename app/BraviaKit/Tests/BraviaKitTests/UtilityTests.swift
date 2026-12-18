@@ -171,6 +171,31 @@ final class TVStoreTests: XCTestCase {
         XCTAssertEqual(store.clientID, id, "client id must survive forgetting a TV")
     }
 
+    func testSavedBlasterKeepsThePowerSourceAndReadsOldData() throws {
+        let suite = "PultTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let store = TVStore(defaults: defaults, secrets: MemorySecretStore())
+        let id = UUID()
+
+        // Saved by an app version without power fields: read as replaceable batteries.
+        defaults.set(Data(#"{"id":"\#(id.uuidString)","name":"OpenPult"}"#.utf8), forKey: "savedBlaster")
+        XCTAssertEqual(store.savedBlaster, SavedBlaster(id: id, name: "OpenPult"))
+        XCTAssertEqual(store.savedBlaster?.isRechargeable, false)
+        XCTAssertEqual(store.savedBlaster?.isExternallyPowered, false)
+
+        // A broken power field does not cost the pairing.
+        defaults.set(Data(#"{"id":"\#(id.uuidString)","name":"OpenPult","isRechargeable":"yes"}"#.utf8), forKey: "savedBlaster")
+        XCTAssertEqual(store.savedBlaster, SavedBlaster(id: id, name: "OpenPult"))
+
+        let rechargeable = SavedBlaster(id: id, name: "OpenPult", isRechargeable: true)
+        store.savedBlaster = rechargeable
+        XCTAssertEqual(store.savedBlaster, rechargeable)
+        let usb = SavedBlaster(id: id, name: "OpenPult", isExternallyPowered: true)
+        store.savedBlaster = usb
+        XCTAssertEqual(store.savedBlaster, usb)
+    }
+
     func testCredentialsIsConfigured() {
         XCTAssertFalse(Credentials.none.isConfigured)
         XCTAssertFalse(Credentials.psk("").isConfigured)

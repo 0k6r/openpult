@@ -15,7 +15,10 @@ There are no board-specific `#ifdef`s in the code; everything board-related come
 |---|---|---|
 | `CONFIG_OPENPULT_BATT_CELLS` | 3 | Cells in series. The charge percentage is computed per cell. |
 | `CONFIG_OPENPULT_BATT_DIODE_MV` | 250 | Added to the measured voltage: the drop of the Schottky diode between the battery and `B+`. 0 if the battery is measured directly. |
-| `CONFIG_OPENPULT_BATT_LI_ION` | n | Li-ion curve (4.20 V = 100 %, 3.30 V = 0 %, low below 3.50 V) instead of the alkaline curve (1.50 V = 100 %, 1.00 V = 0 %, low below 1.10 V per cell). Set by the XIAO and Feather board files together with `CELLS=1`, `DIODE_MV=0`. |
+| `CONFIG_OPENPULT_BATT_LI_ION` | n | Li-ion curve (4.20 V = 100 %, 3.30 V = 0 %, low below 3.50 V) instead of the alkaline curve (1.50 V = 100 %, 1.00 V = 0 %, low below 1.10 V per cell). Set by the XIAO and Feather board files and by `firmware/liion.conf` for the SuperMini, together with `CELLS=1`, `DIODE_MV=0`. Unless USB-powered, Status reports a rechargeable battery (flags bit 5). |
+| `CONFIG_OPENPULT_BATT_CUTOFF` | y with `BATT_LI_ION` | Deep-discharge cutoff: System OFF below `CUTOFF_MV` per cell (two idle readings ≥ 30 s apart, never with USB present); without USB the bridge boots only at ≥ `RESUME_MV`. Readings below 2.0 V per cell count as failed measurements and are ignored. Only in Li-ion builds that are not `USB_POWERED`. See [power.md](../hardware/power.md#deep-discharge-cutoff). |
+| `CONFIG_OPENPULT_BATT_CUTOFF_MV` | 3200 | Cutoff voltage per cell, mV (2500–4400). |
+| `CONFIG_OPENPULT_BATT_RESUME_MV` | 3300 | Lowest voltage per cell to boot without USB, mV (`CUTOFF_MV`–4400). |
 | `CONFIG_OPENPULT_USB_POWERED` | n | No battery: Status reports external power (flags bit 4, `battery_mV = 0`), the Battery Service reports 100 %. Set for the dongle. |
 | `CONFIG_OPENPULT_LEARN` | y | Learning through a receiver on `ir-rx-gpios`. Without that devicetree property the bridge does not report the LEARN capability and LEARN_START fails with `0x85`. |
 | `CONFIG_OPENPULT_TX_HIGH_DRIVE` | y | High drive strength (H0H1) on the IR output, for an LED driven straight from the pin. Turn off with a transistor driver. |

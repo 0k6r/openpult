@@ -182,9 +182,19 @@ final class BlasterProtocolTests: XCTestCase {
         XCTAssertEqual(status?.supportsPlay, true)
         XCTAssertEqual(status?.isLearning, true)
         XCTAssertEqual(status?.isExternallyPowered, true)
+        XCTAssertEqual(status?.isRechargeable, false)
         XCTAssertEqual(status?.capabilities, [.play, .learn, .uf2Bootloader])
         XCTAssertEqual(status?.maxBlob, 576)
         XCTAssertNil(BlasterStatus(data: Data([1, 0, 0, 0, 0, 0, 0, 0]))?.capabilities)
+
+        // Firmware 2.1+ on a Li-ion cell: flags bit5 rechargeable + bit2 battery low, 3400 mV.
+        let rechargeable = BlasterStatus(data: Data([2, 0b100100, 0x48, 0x0D, 8, 0, 1, 0, 0b1011, 0x40, 0x02, 0]))
+        XCTAssertEqual(rechargeable?.isRechargeable, true)
+        XCTAssertEqual(rechargeable?.isBatteryLow, true)
+        XCTAssertEqual(rechargeable?.batteryMillivolts, 3400)
+        XCTAssertEqual(rechargeable?.isExternallyPowered, false)
+        XCTAssertEqual(rechargeable?.isTransmitting, false)
+        XCTAssertEqual(rechargeable?.isLearning, false)
     }
 
     func testStatusParsing() {
@@ -197,7 +207,65 @@ final class BlasterProtocolTests: XCTestCase {
         XCTAssertEqual(status?.queueFree, 7)
         XCTAssertEqual(status?.lastError, 0x81)
         XCTAssertEqual(status?.uptimeMinutes, 300)
+        XCTAssertEqual(status?.isRechargeable, false)
         XCTAssertNil(BlasterStatus(data: Data([1, 0, 0])))
+    }
+}
+
+// MARK: - Power source wording
+
+final class BridgePowerTests: XCTestCase {
+    private let id = UUID()
+    /// Firmware 2.0 on 3×AA: flags 0, 4500 mV.
+    private let batteries = BlasterStatus(data: Data([2, 0, 0x94, 0x11, 8, 0, 12, 0, 0b1011, 0x40, 0x02, 0]))!
+    /// Firmware 2.1 on Li-ion, low: flags bit5 + bit2, 3400 mV.
+    private let lowLiIon = BlasterStatus(data: Data([2, 0b100100, 0x48, 0x0D, 8, 0, 1, 0, 0b1011, 0x40, 0x02, 0]))!
+    /// USB powered: flags bit4, 0 mV.
+    private let usb = BlasterStatus(data: Data([2, 0b10000, 0, 0, 8, 0, 12, 0, 0b1011, 0x40, 0x02, 0]))!
+
+    func testNoStatusFallsBackToTheSavedBridge() {
+        XCTAssertEqual(BridgePower(status: nil, saved: nil), .batteries)
+        XCTAssertEqual(BridgePower(status: nil, saved: SavedBlaster(id: id, name: "OpenPult")), .batteries)
+        XCTAssertEqual(BridgePower(status: nil, saved: SavedBlaster(id: id, name: "OpenPult", isRechargeable: true)), .rechargeable)
+        XCTAssertEqual(BridgePower(status: nil, saved: SavedBlaster(id: id, name: "OpenPult", isExternallyPowered: true)), .external)
+
+        let power = BridgePower(status: nil, saved: SavedBlaster(id: id, name: "OpenPult", isRechargeable: true))
+        XCTAssertEqual(power.statusCharge(isLow: false, percent: 87), .battery(percent: 87))
+        XCTAssertNil(power.statusCharge(isLow: false, percent: nil))
+        XCTAssertNil(power.lowBatteryHint(isLow: false))
+    }
+
+    func testFirmware20StatusMeansBatteries() {
+        XCTAssertFalse(batteries.isRechargeable)
+        // The live Status wins over what was saved.
+        let power = BridgePower(status: batteries, saved: SavedBlaster(id: id, name: "OpenPult", isRechargeable: true))
+        XCTAssertEqual(power, .batteries)
+        XCTAssertEqual(power.statusCharge(isLow: false, percent: 87), .batteries(percent: 87))
+        XCTAssertEqual(power.statusCharge(isLow: true, percent: 5), .batteriesLow)
+        XCTAssertNil(power.statusCharge(isLow: false, percent: nil))
+        XCTAssertEqual(power.lowBatteryHint(isLow: true), .replaceBatteries)
+        XCTAssertNil(power.lowBatteryHint(isLow: false))
+    }
+
+    func testRechargeableLowAsksToCharge() {
+        let power = BridgePower(status: lowLiIon, saved: SavedBlaster(id: id, name: "OpenPult"))
+        XCTAssertEqual(power, .rechargeable)
+        XCTAssertEqual(power.statusCharge(isLow: lowLiIon.isBatteryLow, percent: 8), .batteryLow)
+        XCTAssertEqual(power.lowBatteryHint(isLow: lowLiIon.isBatteryLow), .chargeBattery)
+        XCTAssertEqual(power.statusCharge(isLow: false, percent: 60), .battery(percent: 60))
+    }
+
+    func testExternalPowerShowsNoBattery() {
+        let power = BridgePower(status: usb, saved: SavedBlaster(id: id, name: "OpenPult", isRechargeable: true))
+        XCTAssertEqual(power, .external)
+        // Such builds report a fixed 100 %: the status line shows the connection only.
+        XCTAssertNil(power.statusCharge(isLow: false, percent: 100))
+        XCTAssertNil(power.statusCharge(isLow: true, percent: 100))
+        XCTAssertNil(power.lowBatteryHint(isLow: true))
+
+        // Both bits (not sent by any build): USB wins, the reported level would be fake.
+        let both = BlasterStatus(data: Data([2, 0b110000, 0, 0, 8, 0, 12, 0, 0b1011, 0x40, 0x02, 0]))
+        XCTAssertEqual(BridgePower(status: both, saved: nil), .external)
     }
 }
 
@@ -832,10 +900,69 @@ final class BlasterSessionTests: XCTestCase {
         link.emit(.firmware("1.0.0"))
         XCTAssertEqual(session.batteryPercent, 87)
         XCTAssertEqual(session.status?.batteryMillivolts, 0x1110)
+        XCTAssertEqual(session.status?.isRechargeable, false)
         XCTAssertEqual(session.firmwareVersion, "1.0.0")
 
         link.emit(.battery(140))
         XCTAssertEqual(session.batteryPercent, 100)
+
+        // A Li-ion bridge (firmware 2.1+) sets flags bit5.
+        link.emit(.status(Data([2, 0b100000, 0x3C, 0x0F, 8, 0, 5, 0, 0b1011, 0x40, 0x02, 0])))
+        XCTAssertEqual(session.status?.isRechargeable, true)
+        XCTAssertEqual(session.status?.isBatteryLow, false)
+        XCTAssertEqual(session.status?.batteryMillivolts, 3900)
+    }
+
+    func testStatusRemembersThePowerSourceForTheNextLaunch() {
+        let (session, link, store) = makeSession()
+        session.activate()
+        link.emit(.ready)
+        XCTAssertEqual(session.power, .batteries)
+
+        // Li-ion (bit5), then the app is relaunched while the bridge is off (cutoff): no Status yet.
+        link.emit(.status(Data([2, 0b100100, 0x48, 0x0D, 8, 0, 1, 0, 0b1011, 0x40, 0x02, 0])))
+        XCTAssertEqual(store.savedBlaster, SavedBlaster(id: bridge.id, name: bridge.name, isRechargeable: true))
+        XCTAssertEqual(session.saved, store.savedBlaster)
+        XCTAssertEqual(session.power, .rechargeable)
+
+        let relaunchedLink = MockBlasterLink()
+        let sleeper = ManualSleeper()
+        let relaunched = BlasterSession(link: relaunchedLink, store: store, sleep: { await sleeper.sleep($0) })
+        relaunched.activate()
+        XCTAssertNil(relaunched.status)
+        XCTAssertEqual(relaunched.power, .rechargeable)
+        // Battery Level comes before Status on a cold connect: already worded as a battery.
+        relaunchedLink.emit(.ready)
+        relaunchedLink.emit(.battery(87))
+        XCTAssertEqual(
+            relaunched.power.statusCharge(isLow: relaunched.status?.isBatteryLow == true, percent: relaunched.batteryPercent),
+            .battery(percent: 87)
+        )
+
+        // Reflashed with 2.0 firmware (bit5 = 0): the live Status wins and is saved.
+        relaunchedLink.emit(.status(Data([2, 0, 0x94, 0x11, 8, 0, 12, 0, 0b1011, 0x40, 0x02, 0])))
+        XCTAssertEqual(relaunched.power, .batteries)
+        XCTAssertEqual(store.savedBlaster, SavedBlaster(id: bridge.id, name: bridge.name))
+
+        // A USB dongle (bit4).
+        relaunchedLink.emit(.status(Data([2, 0b10000, 0, 0, 8, 0, 12, 0, 0b1011, 0x40, 0x02, 0])))
+        XCTAssertEqual(relaunched.power, .external)
+        XCTAssertEqual(store.savedBlaster?.isExternallyPowered, true)
+        XCTAssertEqual(store.savedBlaster?.isRechargeable, false)
+    }
+
+    func testPairingSavesThePowerSource() {
+        let (session, link, store) = makeSession(paired: false)
+        session.pair(bridge)
+        // A Status before the link is called ready goes with the candidate.
+        link.emit(.status(Data([2, 0b100000, 0x3C, 0x0F, 8, 0, 5, 0, 0b1011, 0x40, 0x02, 0])))
+        XCTAssertNil(store.savedBlaster)
+        XCTAssertEqual(session.power, .rechargeable)
+        link.emit(.ready)
+        XCTAssertEqual(store.savedBlaster, SavedBlaster(id: bridge.id, name: bridge.name, isRechargeable: true))
+
+        session.forget()
+        XCTAssertEqual(session.power, .batteries)
     }
 
     func testForgetDropsTheBridge() {

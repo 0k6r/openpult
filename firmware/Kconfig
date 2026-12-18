@@ -7,8 +7,8 @@ config OPENPULT_BATT_CELLS
 	default 3
 	range 1 4
 	help
-	  Alkaline or NiMH cells in the pack; the state of charge is computed from the
-	  per-cell voltage (PROTOCOL.md, Battery).
+	  Cells in the pack: alkaline or NiMH cells, or 1 for a Li-ion cell. The state of
+	  charge is computed from the per-cell voltage (PROTOCOL.md, Battery).
 
 config OPENPULT_BATT_DIODE_MV
 	int "Drop between the battery and the measured node (mV)"
@@ -23,7 +23,35 @@ config OPENPULT_BATT_LI_ION
 	help
 	  Use the Li-ion curve (4.20 V full, 3.30 V empty, low below 3.50 V per cell)
 	  instead of the alkaline curve of the protocol. For boards measuring a Li-ion
-	  cell on their BAT input; set OPENPULT_BATT_CELLS=1 and OPENPULT_BATT_DIODE_MV=0.
+	  cell on their BAT input; set OPENPULT_BATT_CELLS=1 and OPENPULT_BATT_DIODE_MV=0
+	  (liion.conf does this for the SuperMini). Unless OPENPULT_USB_POWERED is set too,
+	  Status reports a rechargeable battery (flags bit5).
+
+config OPENPULT_BATT_CUTOFF
+	bool "Power off before the Li-ion cell is deep-discharged"
+	depends on OPENPULT_BATT_LI_ION && !OPENPULT_USB_POWERED && HAS_POWEROFF
+	default y
+	select POWEROFF
+	help
+	  Two idle readings at least 30 s apart below OPENPULT_BATT_CUTOFF_MV per cell,
+	  without USB power, end the connections and put the chip into System OFF. It
+	  starts again when USB power is connected or on a reset; without USB it does not
+	  boot below OPENPULT_BATT_RESUME_MV per cell.
+
+config OPENPULT_BATT_CUTOFF_MV
+	int "Cutoff voltage per cell (mV)"
+	depends on OPENPULT_BATT_CUTOFF
+	default 3200
+	range 2500 4400
+
+config OPENPULT_BATT_RESUME_MV
+	int "Lowest voltage per cell to boot from without USB (mV)"
+	depends on OPENPULT_BATT_CUTOFF
+	default 3300
+	range OPENPULT_BATT_CUTOFF_MV 4400
+	help
+	  Above the cutoff, so that a cell recovering at rest is not run down again by
+	  pressing reset.
 
 config OPENPULT_USB_POWERED
 	bool "Powered from USB, no battery"

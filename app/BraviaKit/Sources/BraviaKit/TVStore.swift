@@ -25,10 +25,30 @@ public struct SavedTV: Codable, Equatable, Sendable {
 public struct SavedBlaster: Codable, Equatable, Sendable {
     public var id: UUID
     public var name: String
+    /// Power source from the bridge's last Status (flags bit5 and bit4). The app needs it before the
+    /// bridge answers, e.g. after a Li-ion bridge switched itself off to protect its cell.
+    public var isRechargeable: Bool
+    public var isExternallyPowered: Bool
 
-    public init(id: UUID, name: String) {
+    public init(id: UUID, name: String, isRechargeable: Bool = false, isExternallyPowered: Bool = false) {
         self.id = id
         self.name = name
+        self.isRechargeable = isRechargeable
+        self.isExternallyPowered = isExternallyPowered
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isRechargeable, isExternallyPowered
+    }
+
+    /// Bridges saved by older app versions have no power fields: they read as replaceable batteries
+    /// until the next Status. A bad power field never costs the pairing.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        isRechargeable = (try? container.decodeIfPresent(Bool.self, forKey: .isRechargeable)) ?? false
+        isExternallyPowered = (try? container.decodeIfPresent(Bool.self, forKey: .isExternallyPowered)) ?? false
     }
 }
 

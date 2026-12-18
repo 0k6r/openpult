@@ -49,16 +49,21 @@ jobs:
         run: python3 -I -X utf8 -m unittest discover -s tools/profiles
 
   firmware:
-    name: Firmware (${{ matrix.board }})
+    name: Firmware (${{ matrix.board }}${{ matrix.variant && format(', {0}', matrix.variant) || '' }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        board:
-          - promicro_nrf52840/nrf52840/uf2
-          - xiao_ble/nrf52840
-          - adafruit_feather_nrf52840/nrf52840/uf2
-          - nrf52840dongle/nrf52840
+        # Only `include:`, one job per entry. Next to a `board:` list, the liion entry would be
+        # merged into the matching promicro job instead of adding one. Keep in sync with tools/check.sh.
+        include:
+          - board: promicro_nrf52840/nrf52840/uf2
+          - board: promicro_nrf52840/nrf52840/uf2
+            variant: liion
+            conf: liion.conf
+          - board: xiao_ble/nrf52840
+          - board: adafruit_feather_nrf52840/nrf52840/uf2
+          - board: nrf52840dongle/nrf52840
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,13 +93,18 @@ jobs:
         working-directory: openpult
         env:
           ZEPHYR_BASE: ${{ github.workspace }}/zephyrproject/zephyr
+          CONF: ${{ matrix.conf }}
         run: |
-          west build -p -b "${{ matrix.board }}" -d build/release firmware
-          west build -p -b "${{ matrix.board }}" -d build/debug firmware -- -DEXTRA_CONF_FILE=debug.conf
+          release=()
+          if [ -n "$CONF" ]; then release=(-- "-DEXTRA_CONF_FILE=$CONF"); fi
+          west build -p -b "${{ matrix.board }}" -d build/release firmware "${release[@]}"
+          west build -p -b "${{ matrix.board }}" -d build/debug firmware -- "-DEXTRA_CONF_FILE=${CONF:+$CONF;}debug.conf"
       - name: Name the artifacts
         working-directory: openpult
+        env:
+          VARIANT: ${{ matrix.variant }}
         run: |
-          name=$(echo "${{ matrix.board }}" | cut -d/ -f1)
+          name=$(echo "${{ matrix.board }}" | cut -d/ -f1)${VARIANT:+-$VARIANT}
           mkdir -p dist
           for kind in release debug; do
             for ext in uf2 hex; do

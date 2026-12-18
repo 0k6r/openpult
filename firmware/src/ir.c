@@ -307,6 +307,27 @@ void ir_learn_cancel(void)
 	changed_cb();
 }
 
+#if defined(CONFIG_OPENPULT_BATT_CUTOFF)
+/* A section is at most IRP_SECTION_MAX_US (1 s) on air. */
+#define SHUTDOWN_POLL K_MSEC(10)
+#define SHUTDOWN_POLLS 120
+
+void ir_shutdown(void)
+{
+	k_mutex_lock(&bridge_lock, K_FOREVER);
+	irp_player_stop(&bridge.player);
+	irp_frag_reset(&bridge.frag);
+	irp_bridge_learn_done(&bridge);
+	k_mutex_unlock(&bridge_lock);
+	learn_stop();
+	kick();
+
+	for (int i = 0; i < SHUTDOWN_POLLS && ir_transmitting(); i++) {
+		k_sleep(SHUTDOWN_POLL);
+	}
+}
+#endif
+
 bool ir_transmitting(void)
 {
 	bool busy;

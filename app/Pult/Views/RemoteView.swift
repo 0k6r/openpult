@@ -364,14 +364,26 @@ struct RemoteView: View {
         case .connecting: text = String(localized: "Connecting…", comment: "Bridge status.")
         case .idle: text = String(localized: "Idle", comment: "Bridge status: disconnected, connects on the next key press.")
         }
-        if blaster.status?.isBatteryLow == true {
-            return String(localized: "\(text) · batteries low", comment: "Bridge status line. %@ is the connection status.")
-        } else if let percent = blaster.batteryPercent {
+        switch blaster.power.statusCharge(isLow: blaster.status?.isBatteryLow == true, percent: blaster.batteryPercent) {
+        case .batteriesLow:
+            return String(localized: "\(text) · batteries low", comment: "Bridge status line, replaceable batteries. %@ is the connection status.")
+        case .batteries(let percent):
             return String(
                 localized: "\(text) · batteries \(percent.formatted(.percent))",
-                comment: "Bridge status line. The first %@ is the connection status, the second the battery level, e.g. 80%."
+                comment: "Bridge status line, replaceable batteries. The first %@ is the connection status, the second the battery level, e.g. 80%."
             )
+        case .batteryLow:
+            return String(
+                localized: "\(text) · battery low",
+                comment: "Bridge status line, rechargeable battery. %@ is the connection status."
+            )
+        case .battery(let percent):
+            return String(
+                localized: "\(text) · battery \(percent.formatted(.percent))",
+                comment: "Bridge status line, rechargeable battery. The first %@ is the connection status, the second the battery level, e.g. 80%."
+            )
+        case nil:
+            return text
         }
-        return text
     }
 }
