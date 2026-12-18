@@ -1,4 +1,5 @@
-"""PNG previews with matplotlib: assembly, interior, exploded view, sections, nose angles.
+"""PNG previews with matplotlib: assembly, interior, exploded view, sections, nose angles
+(and close-up sections of the heat-set inserts for variants that use them).
 
 Run: .venv/bin/python render.py [--variant NAME ...]  → out/<variant>/render_*.png
 """
@@ -36,6 +37,9 @@ COLORS = {
     "hinge": "#a0a0a8",
     "screw0": "#a0a0a8",
     "screw1": "#a0a0a8",
+    "insert0": "#c9a227",  # brass heat-set inserts
+    "insert1": "#c9a227",
+    "hinge.insert": "#c9a227",
     "diode": "#222222",
     "ir": "#6b3fa0",
     "driver": "#c9a227",
@@ -130,7 +134,8 @@ def _solids(b: Builder, angle: float, with_lid=True, offsets=None):
     for ph in a.phantoms:
         if ph.name in HIDDEN:
             continue
-        off = offsets.get(ph.group, offsets.get("phantoms", (0, 0, 0)))
+        # by name first (an insert stays in the tray while its screw moves out), then by group
+        off = offsets.get(ph.name, offsets.get(ph.group, offsets.get("phantoms", (0, 0, 0))))
         items.append((ph.name, ph.solid.translate(off), _color(ph.name), 1.0))
     return items
 
@@ -163,7 +168,8 @@ def render_variant(name: str, outdir: Path) -> list[Path]:
 
     # 3. exploded view
     off = {"lid": (0, 0, 28), "nose": (0, 18, 0), "led": (0, 18, 0), "hinge": (0, 18, 0),
-           "phantoms": (0, 0, 14), "screw0": (0, 0, 40), "screw1": (0, 0, 40)}
+           "phantoms": (0, 0, 14), "screw0": (0, 0, 40), "screw1": (0, 0, 40),
+           "insert0": (0, 0, 0), "insert1": (0, 0, 0), "hinge.insert": (0, 0, 0)}  # inserts stay in the tray
     fig = plt.figure(figsize=(11, 9), dpi=130)
     draw3d(fig.add_subplot(111, projection="3d"),
            [(m, c, a) for _, m, c, a in _solids(b, 20.0, offsets=off)], elev=22, azim=-60, zoom=1.05)
@@ -212,6 +218,32 @@ def render_variant(name: str, outdir: Path) -> list[Path]:
     fig.suptitle(head + f"\nnose at 0° / 45° / 90°; red: beam cone ±{p.led_beam_half:.0f}°", fontsize=9)
     fig.tight_layout()
     files.append(_save(fig, outdir / "render_nose_angles.png"))
+
+    # 6. heat-set inserts: close-up sections through a lid boss and the hinge pocket
+    views = []  # (axis, value, title, xlabel, (xlim, ylim))
+    if lay.lid_inserts:
+        bx, by = lay.boss_xy[0]
+        views.append(("y", by, f"XZ section at y = {by:.1f} (back lid boss: M3×{p.lid_screw_len:.0f}, insert, tail hole)",
+                      "X, mm", ((bx - 12, bx + 12), (-1, lay.H + p.m3_head_h + 2))))
+    if lay.hinge_insert:
+        x_r = lay.nose_x + lay.cheek_out_r
+        views.append(("z", lay.z_A, f"XY section at z = {lay.z_A:.1f} (hinge axis: bolt, insert in the right cheek)",
+                      "X, mm", ((lay.nose_x - lay.cheek_out - 5, x_r + 5), (lay.W - 6, lay.y_A + p.cheek_r + 3))))
+        xs = x_r - p.insert_len / 2
+        views.append(("x", xs, f"YZ section at x = {xs:.1f} (insert pocket profile: flat-topped teardrop)",
+                      "Y, mm", ((lay.y_A - 9, lay.y_A + 9), (lay.z_A - 9, lay.z_A + 9))))
+    if views:
+        fig, axs = plt.subplots(1, len(views), figsize=(5.2 * len(views), 5.2), dpi=130, squeeze=False)
+        secs = [(n, m, c, 0.85) for n, m, c, _ in _solids(b, 0.0)]
+        for ax, (axis, value, title, xlabel, (xl, yl)) in zip(axs[0], views):
+            draw_section(ax, secs, axis, value, title)
+            ax.set_xlim(*xl)
+            ax.set_ylim(*yl)
+            ax.set_xlabel(xlabel, fontsize=8)
+            ax.title.set_fontsize(8)
+        fig.suptitle(head + "\nheat-set inserts (brass), nose at 0°", fontsize=9)
+        fig.tight_layout()
+        files.append(_save(fig, outdir / "render_inserts.png"))
     return files
 
 

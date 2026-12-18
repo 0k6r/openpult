@@ -85,6 +85,16 @@ def teardrop(r, a, b, seg, tip=(0.0, 1.0)) -> CS:
     return CS.batch_hull([circle(r, a, b, seg), point])
 
 
+def teardrop_flat(r, a, b, seg) -> CS:
+    """Circle with 45° roof faces cut flat at the top (+b): a 2·r·tan 22.5° ≈ 0.83·r bridge.
+
+    For wide horizontal holes (the heat-set insert pocket) where a pointed teardrop would
+    add a tall void above the insert.
+    """
+    k = r * math.tan(math.radians(22.5))
+    return CS.batch_hull([circle(r, a, b, seg), polygon([(a - k, b + r), (a + k, b + r), (a, b)])])
+
+
 def stadium(w, h, a, b, seg) -> CS:
     r = h / 2
     dx = max(w / 2 - r, 0.0)
@@ -131,7 +141,7 @@ def _snap_specs(lay: Layout):
     """Snap hooks: (normal axis, inward sign, wall face coordinate, centre along the wall, width)."""
     p = lay.p
     sx = (lay.spine_x0 + lay.spine_x1) / 2
-    w_spine = min(p.snap_w, p.spine_w - 0.6)
+    w_spine = min(p.snap_w, lay.spine_w - 0.6)
     return [
         ("x", +1, p.wall, (lay.in_y0 + lay.in_y1) / 2, p.snap_w),
         ("y", +1, lay.in_y0, sx, w_spine),
@@ -196,13 +206,20 @@ def tray(lay: Layout, with_cheeks: bool = True) -> M:
         fy = lay.pw_y1 + p.power_gap
         add.append(box(w - 0.5, fy, z0, lay.spine_x0 + 0.01, fy + p.fence_t, p.floor + lay.fence_h))
 
-    # lid fastening: screw bosses, or grooves for the snap hooks
+    # lid fastening: screw bosses (pilot holes or heat-set insert pockets), or grooves for the snap hooks
     if not lay.snaps:
-        r = p.boss_d / 2
+        r = lay.boss_d / 2
         for (bx, by), toward in zip(lay.boss_xy, (-1, +1)):
             add.append(cyl_z(r, z0, lay.z_lid, bx, by, seg))
             add.append(box(bx - r, by, z0, bx + r, by + toward * (r + 0.5), lay.z_lid))
-            cut.append(cyl_z(p.pilot_d / 2, lay.z_lid - p.pilot_depth, lay.z_lid + 1, bx, by, seg))
+            if lay.lid_inserts:
+                ri, ch = p.insert_hole_d / 2, p.insert_chamfer
+                cut.append(cyl_z(ri, lay.z_lid - lay.boss_pocket_depth, lay.z_lid + 1, bx, by, seg))
+                # cone lead-in, continued 0.1 mm above the boss top so no face is coplanar with it
+                cut.append(M.cylinder(ch + 0.1, ri, ri + ch + 0.1, seg).translate([bx, by, lay.z_lid - ch]))
+                cut.append(cyl_z(p.insert_tail_d / 2, lay.z_lid - lay.boss_tail_depth, lay.z_lid, bx, by, seg))
+            else:
+                cut.append(cyl_z(p.pilot_d / 2, lay.z_lid - p.pilot_depth, lay.z_lid + 1, bx, by, seg))
     else:
         zb = _snap_zb(lay)
         g = p.snap_groove
@@ -292,7 +309,14 @@ def tray(lay: Layout, with_cheeks: bool = True) -> M:
 
 
 def cheeks(lay: Layout) -> M:
-    """Two hinge cheeks in front of the front wall; the axle is an M3 bolt with a nyloc nut."""
+    """Two hinge cheeks in front of the front wall; the axle is an M3 bolt.
+
+    hinge_fastening="nut": a nyloc nut sits in a hex pocket on the outside of the right cheek.
+    hinge_fastening="insert": the right cheek is thicker and has a blind pocket for a heat-set
+    insert, pressed in from its outer face (horizontal, so the pocket has a flat-topped teardrop
+    roof and a stepped lead-in; a cone would be tangent to the flat roof); a shoulder of
+    insert_seat is left on the knuckle side.
+    """
     p = lay.p
     seg = p.segments
     prof = CS.batch_hull([
@@ -300,14 +324,21 @@ def cheeks(lay: Layout) -> M:
         circle(p.cheek_r, lay.y_A, lay.z_A, seg),
     ])
     xl0, xl1 = lay.nose_x - lay.cheek_out, lay.nose_x - lay.cheek_in
-    xr0, xr1 = lay.nose_x + lay.cheek_in, lay.nose_x + lay.cheek_out
+    xr0, xr1 = lay.nose_x + lay.cheek_in, lay.nose_x + lay.cheek_out_r
     c = prism_x(prof, xl0, xl1) + prism_x(prof, xr0, xr1)
     # above the rebate the cheeks stand clear of the lid
     c -= box(xl0 - 1, lay.W - 3, lay.z_step, xr1 + 1, lay.W + 0.3, lay.H + 5)
-    c -= prism_x(teardrop(p.m3_hole / 2, lay.y_A, lay.z_A, seg), xl0 - 1, xr1 + 1)
-    # nut pocket on the outside of the right cheek
-    hexcs = hexagon(p.m3_nut_af + p.nut_pocket_gap, lay.y_A, lay.z_A)
-    c -= prism_x(hexcs, xr1 - p.nut_pocket_depth, xr1 + 1)
+    if lay.hinge_insert:
+        x_pocket = xr1 - lay.hinge_pocket_depth
+        c -= prism_x(teardrop(p.m3_hole / 2, lay.y_A, lay.z_A, seg), xl0 - 1, x_pocket + 0.01)
+        ri = p.insert_hole_d / 2
+        c -= prism_x(teardrop_flat(ri, lay.y_A, lay.z_A, seg), x_pocket, xr1 + 1)
+        c -= prism_x(teardrop_flat(ri + 0.3, lay.y_A, lay.z_A, seg), xr1 - p.insert_chamfer, xr1 + 1)
+    else:
+        c -= prism_x(teardrop(p.m3_hole / 2, lay.y_A, lay.z_A, seg), xl0 - 1, xr1 + 1)
+        # nut pocket on the outside of the right cheek
+        hexcs = hexagon(p.m3_nut_af + p.nut_pocket_gap, lay.y_A, lay.z_A)
+        c -= prism_x(hexcs, xr1 - p.nut_pocket_depth, xr1 + 1)
     # angle scale on the left cheek: ticks every 15°, long ones at 0/45/90
     for ang in range(0, 91, 15):
         r0 = 4.0 if ang % 45 == 0 else 4.7
@@ -378,6 +409,9 @@ def lid(lay: Layout) -> M:
     else:
         for bx, by in lay.boss_xy:
             cut.append(cyl_z(p.lid_screw_hole / 2, lay.z_lid - 1, lay.H + 1, bx, by, seg))
+            if lay.lid_inserts and p.insert_lid_relief > 0:  # room for plastic pushed up around the insert
+                cut.append(cyl_z(p.insert_lid_relief_d / 2, lay.z_lid - 1, lay.z_lid + p.insert_lid_relief,
+                                 bx, by, seg))
     return union(add) - union(cut)
 
 
@@ -456,6 +490,12 @@ class Phantom:
     antenna_gap: float = 0.0  # metal: required distance from the antenna end of the board (0: not checked)
 
 
+def _insert_r(p: Params) -> float:
+    """Heat-set insert phantom radius: the knurls melt into the plastic, so the phantom is the
+    pocket, kept just inside it (it must not touch the pocket wall in the interference check)."""
+    return (p.insert_hole_d - 0.1) / 2
+
+
 def phantoms_static(lay: Layout) -> list[Phantom]:
     """Components that do not move with the nose angle."""
     p = lay.p
@@ -519,18 +559,35 @@ def phantoms_static(lay: Layout) -> list[Phantom]:
             Phantom("button.legs", "button", union(legs)),
         ]
 
-    # hinge hardware
+    # hinge hardware: bolt + nyloc nut, or bolt + heat-set insert flush with the right cheek face
     x_head = lay.nose_x - lay.cheek_out
-    x_nut = lay.nose_x + lay.cheek_out - p.nut_pocket_depth
     bolt = cyl_x(p.m3_head_d / 2, x_head - p.m3_head_h, x_head, lay.y_A, lay.z_A, seg)
     bolt += cyl_x(p.m3_d / 2, x_head - 0.01, x_head + lay.bolt_len, lay.y_A, lay.z_A, seg)
-    nut = prism_x(hexagon(p.m3_nut_af, lay.y_A, lay.z_A), x_nut, x_nut + p.m3_nut_h)
-    nut -= cyl_x(p.m3_d / 2 + 0.01, x_nut - 1, x_nut + p.m3_nut_h + 1, lay.y_A, lay.z_A, seg)
-    out += [Phantom("hinge.bolt", "hinge", bolt, 1.2, metal),
-            Phantom("hinge.nut", "hinge", nut, 0.5, metal)]
+    if lay.hinge_insert:
+        x_r = lay.nose_x + lay.cheek_out_r
+        ins = cyl_x(_insert_r(p), x_r - p.insert_len, x_r, lay.y_A, lay.z_A, seg)
+        ins -= cyl_x(p.m3_d / 2 + 0.01, x_r - p.insert_len - 1, x_r + 1, lay.y_A, lay.z_A, seg)
+        out += [Phantom("hinge.bolt", "hinge", bolt, 1.2, metal),
+                Phantom("hinge.insert", "hinge", ins, p.insert_mass, metal)]
+    else:
+        x_nut = lay.nose_x + lay.cheek_out - p.nut_pocket_depth
+        nut = prism_x(hexagon(p.m3_nut_af, lay.y_A, lay.z_A), x_nut, x_nut + p.m3_nut_h)
+        nut -= cyl_x(p.m3_d / 2 + 0.01, x_nut - 1, x_nut + p.m3_nut_h + 1, lay.y_A, lay.z_A, seg)
+        out += [Phantom("hinge.bolt", "hinge", bolt, 1.2, metal),
+                Phantom("hinge.nut", "hinge", nut, 0.5, metal)]
 
-    # lid screws (core diameter, since the thread cuts into the pilot hole)
-    if not lay.snaps:
+    # lid screws: self-tapping (core diameter, since the thread cuts into the pilot hole), or
+    # DIN 912 socket head screws into heat-set inserts
+    if lay.lid_inserts:
+        zt = lay.z_lid - p.insert_recess  # insert top
+        for i, (bx, by) in enumerate(lay.boss_xy):
+            scr = cyl_z(p.m3_head_d / 2, lay.H, lay.H + p.m3_head_h, bx, by, seg)
+            scr += cyl_z(p.m3_d / 2, lay.H - p.lid_screw_len, lay.H + 0.01, bx, by, seg)
+            ins = cyl_z(_insert_r(p), zt - p.insert_len, zt, bx, by, seg)
+            ins -= cyl_z(p.m3_d / 2 + 0.01, zt - p.insert_len - 1, zt + 1, bx, by, seg)
+            out += [Phantom(f"screw{i}", f"screw{i}", scr, 0.7, metal),
+                    Phantom(f"insert{i}", f"screw{i}", ins, p.insert_mass, metal)]
+    elif not lay.snaps:
         for i, (bx, by) in enumerate(lay.boss_xy):
             scr = cyl_z(p.lid_screw_head_d / 2, lay.H, lay.H + p.lid_screw_head_h, bx, by, seg)
             scr += cyl_z(1.2, lay.H - p.lid_screw_len, lay.H + 0.01, bx, by, seg)
