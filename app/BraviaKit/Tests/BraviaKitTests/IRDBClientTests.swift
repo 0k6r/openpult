@@ -733,6 +733,10 @@ final class IRDBClientTests: XCTestCase {
 
     func testDownloadStopsAtTheFirstError() async throws {
         let server = FakeGitHub()
+        // Every response takes 200 ms. The failure is in the first six requests, so it is handled before any
+        // refill request can finish. With instant responses the result depended on scheduling: under load
+        // all 30 files could finish before the error was handled.
+        server.latency = 200_000_000
         var files: [String: FakeTree.Item] = [:]
         for index in 0..<30 { files["TVs/A/\(index).ir"] = irFile("\(index)") }
         let commit = server.add(files)
@@ -745,7 +749,8 @@ final class IRDBClientTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? ProfileDatabaseError, .notFound)
         }
-        XCTAssertLessThan(server.requests.count, 31)
+        // The first six requests plus at most one refill for each of the five that succeeded (11).
+        XCTAssertLessThanOrEqual(server.requests.count, 2 * IRDBClient.concurrency)
     }
 
     // MARK: License
