@@ -223,7 +223,8 @@ def render_variant(name: str, outdir: Path) -> list[Path]:
     views = []  # (axis, value, title, xlabel, (xlim, ylim))
     if lay.lid_inserts:
         bx, by = lay.boss_xy[0]
-        views.append(("y", by, f"XZ section at y = {by:.1f} (back lid boss: M3×{p.lid_screw_len:.0f}, insert, tail hole)",
+        boss = "counterbored lid boss" if lay.lid_flush else "back lid boss"
+        views.append(("y", by, f"XZ section at y = {by:.1f} ({boss}: M3×{p.lid_screw_len:.0f}, insert, tail hole)",
                       "X, mm", ((bx - 12, bx + 12), (-1, lay.H + p.m3_head_h + 2))))
     if lay.hinge_insert:
         x_r = lay.nose_x + lay.cheek_out_r

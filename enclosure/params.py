@@ -6,9 +6,11 @@ Assembly coordinates:
   Z — up; z = 0 is the bottom of the case (without feet).
 
 Layout, left to right: power bay → "spine" (wiring channel, lid screw bosses) →
-[aux bay: IR receiver / LED driver] → board bay. The board lies with USB-C to the
-back wall and the antenna to the front. The LED nose is hinged in front of the
-front wall, opposite the board bay.
+[aux bay: IR receiver / LED driver] → board bay. The power source lies with its
+length along X and its leads towards the spine, or (power_orient="y") along Y with
+its leads at the back wall. The board lies with USB-C to the back wall and the
+antenna to the front. The LED nose is hinged in front of the front wall, opposite
+the board bay.
 
 Module presets live in BOARDS and POWERS, ready-made combinations in VARIANTS.
 Custom sizes: `Params(board_overrides={"pcb_l": 33.0}, power_overrides={...})`
@@ -114,11 +116,14 @@ class Params:
     # --- modules and options ----------------------------------------------------------
     board: str = "supermini"
     power: str = "aa3"
+    power_orient: str = "x"  # "x": PowerSpec.l along X, leads at the divider end | "y": turned, l along Y,
+    #                          leads at the back wall (a shorter case for a long flat cell)
     board_overrides: dict = field(default_factory=dict)
     power_overrides: dict = field(default_factory=dict)
     lid_fastening: str = "screws"  # "screws" (2 self-tapping M3) | "inserts" (2 M3 into heat-set
     #                                inserts in the bosses) | "snaps" (3 snap hooks)
     hinge_fastening: str = "nut"  # "nut" (M3 bolt + nyloc nut) | "insert" (heat-set insert in the right cheek)
+    lid_screw_flush: bool = False  # inserts only: counterbore the lid screws so the heads end flush with the lid
     ir_rx: str | None = None  # None | "back" (window in the back wall) | "lid" (in the lid)
     driver: bool = False  # slot for a perfboard transistor driver
     led_count: int = 1  # 1 or 2 LEDs in the nose
@@ -148,7 +153,9 @@ class Params:
 
     # --- power bay ------------------------------------------------------------------------
     power_gap: float = 0.5
-    power_lead_gap: float = 1.5  # at the divider end, where the holder's leads come out
+    power_lead_gap: float = 1.5  # at the end where the leads come out: the divider end (the back wall with
+    #                              power_orient="y", where the spine side keeps it too, for the leads to pass)
+    power_lead_t: float = 1.2  # power_orient="y": lead bundle along the back and spine-side faces of the cell
     fence_t: float = 1.6
     fence_h: float = 6.0
     divider_t: float = 1.6
@@ -291,6 +298,12 @@ class Params:
     hinge_engage_min: float = 4.0  # thread length the hinge bolt must have in the insert
     hinge_protrusion_max: float = 3.0  # how far the hinge bolt may stick out past the insert cheek
     insert_mass: float = 0.5
+    # counterbored lid screws (lid_screw_flush): the lid gets a boss around each screw that reaches down to the
+    # tray boss, which is lowered by the same amount, so the insert and the screw keep their engagement
+    cbore_d: float = 6.0  # counterbore for the DIN 912 head (m3_head_d)
+    cbore_sink: float = 0.2  # head top below the lid top
+    cbore_seat: float = 2.0  # plastic under the head, down to the lid boss bottom
+    cbore_bridge: bool = True  # two-layer stepped bridge over the counterbore (the lid prints top face down)
 
     # --- IR receiver (envelope of VS1838B / TSOP38238) -------------------------------------------
     ir_w: float = 6.4
@@ -344,6 +357,8 @@ VARIANTS: dict[str, dict] = {
     "full": {"ir_rx": "back", "driver": True, "led_count": 2, "lid_fastening": "snaps"},
     "xiao_ir_lid": {"board": "xiao", "power": "li18650", "ir_rx": "lid", "driver": True},
     "liion_inserts": {"power": "lipo103450", "lid_fastening": "inserts", "hinge_fastening": "insert"},
+    "liion_compact": {"power": "lipo103450", "lid_fastening": "inserts", "hinge_fastening": "insert",
+                      "power_orient": "y", "lid_screw_flush": True},
 }
 
 VARIANT_NOTES: dict[str, str] = {
@@ -355,10 +370,11 @@ VARIANT_NOTES: dict[str, str] = {
     "full": "SuperMini + 3×AA + IR receiver in the back wall + driver + 2 LEDs, snap lid",
     "xiao_ir_lid": "XIAO + 18650 + IR receiver in the lid + driver",
     "liion_inserts": "SuperMini/nice!nano + LiPo 103450, M3 heat-set inserts (lid and hinge)",
+    "liion_compact": "SuperMini/nice!nano + LiPo 103450 across, M3 inserts, flush lid screws",
 }
 
 # Variants that build.py writes by default (all are checked and tested).
-BUILD_DEFAULT = ("default", "xiao", "liion", "liion_inserts")
+BUILD_DEFAULT = ("default", "xiao", "liion", "liion_inserts", "liion_compact")
 
 
 def variant(name: str, **extra) -> Params:
@@ -381,6 +397,12 @@ class Layout:
             raise ValueError("ir_rx must be None, 'back' or 'lid'")
         if p.led_count not in (1, 2):
             raise ValueError("led_count must be 1 or 2")
+        if p.power_orient not in ("x", "y"):
+            raise ValueError("power_orient must be 'x' or 'y'")
+        if p.lid_screw_flush and p.lid_fastening != "inserts":
+            raise ValueError("lid_screw_flush needs lid_fastening='inserts' (DIN 912 screws into inserts)")
+        if p.lid_screw_flush and p.cbore_d <= p.m3_head_d:
+            raise ValueError("cbore_d must be larger than m3_head_d")
 
         self.p = p
         b = self.board = replace(BOARDS[p.board], **p.board_overrides)
@@ -401,11 +423,14 @@ class Layout:
         self.z_step = self.z_lid - p.joint_h  # top of the outer part of the wall
 
         # --- X
+        # footprint of the power source: PowerSpec.l along X, or along Y when it is turned
+        self.power_turned = p.power_orient == "y"
+        self.pw_l, self.pw_w = (pw.w, pw.l) if self.power_turned else (pw.l, pw.w)
         gap_left = p.power_gap
         if self.snaps:
             gap_left = max(gap_left, p.fit_gap + p.snap_t + 0.5)
         self.pw_x0 = w + gap_left
-        self.pw_x1 = self.pw_x0 + pw.l
+        self.pw_x1 = self.pw_x0 + self.pw_l
         self.spine_x0 = self.pw_x1 + p.power_lead_gap
         self.spine_x1 = self.spine_x0 + self.spine_w
         self.has_aux = p.ir_rx is not None or p.driver
@@ -419,11 +444,15 @@ class Layout:
         # --- Y
         self.in_y0 = w
         need_board = p.board_end_gap + b.pcb_l + p.front_region_min
-        need_power = pw.w + 2 * p.power_gap
+        if self.power_turned:  # the leads come out at the back wall
+            need_power = self.pw_w + p.power_lead_gap + p.power_gap
+            self.pw_y0 = w + p.power_lead_gap
+        else:
+            need_power = pw.w + 2 * p.power_gap
+            self.pw_y0 = w + p.power_gap
         self.in_y1 = w + max(need_board, need_power)
         self.W = self.in_y1 + w
-        self.pw_y0 = w + p.power_gap
-        self.pw_y1 = self.pw_y0 + pw.w
+        self.pw_y1 = self.pw_y0 + self.pw_w
         self.has_fence = self.in_y1 - self.pw_y1 > p.power_gap + p.fence_t + 0.5
         self.fence_h = min(p.fence_h, pw.h * 0.6)
 
@@ -541,6 +570,15 @@ class Layout:
         # insert in a boss: pocket from the boss top, then a clearance tail for the screw tip
         self.boss_pocket_depth = p.insert_len + p.insert_recess + p.insert_extra_depth
         self.boss_tail_depth = p.lid_screw_len - p.lid_t + p.insert_tail_extra
+        # screw head seat and tray boss top; with flush screws both drop by the counterbore depth and a boss
+        # on the lid fills the gap down to the tray boss
+        self.lid_flush = p.lid_screw_flush
+        self.z_screw_seat = self.H  # underside of the screw head
+        self.z_boss = self.z_lid  # tray boss top = lid (boss) underside
+        if self.lid_flush:
+            self.z_screw_seat = self.H - p.cbore_sink - p.m3_head_h
+            self.z_boss = self.z_screw_seat - p.cbore_seat
+            self.boss_tail_depth = self.z_boss - (self.z_screw_seat - p.lid_screw_len - p.insert_tail_extra)
 
         # --- feet
         fi = p.foot_inset

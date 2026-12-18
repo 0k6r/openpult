@@ -18,7 +18,7 @@ python3 -m venv .venv
 
 | Command | What it does |
 |---|---|
-| `.venv/bin/python build.py` | writes STL files for `default`, `xiao`, `liion`, `liion_inserts` into `out/<variant>/` |
+| `.venv/bin/python build.py` | writes STL files for `default`, `xiao`, `liion`, `liion_inserts`, `liion_compact` into `out/<variant>/` |
 | `.venv/bin/python build.py --all` | every variant |
 | `.venv/bin/python build.py --variant aaa` | one variant (the option can be repeated) |
 | `.venv/bin/python check.py` | checks every variant, prints a report, exits with 1 on failure |
@@ -39,6 +39,8 @@ VARIANTS = {
     "liion": {"power": "lipo103450"},
     ...
     "liion_inserts": {"power": "lipo103450", "lid_fastening": "inserts", "hinge_fastening": "insert"},
+    "liion_compact": {"power": "lipo103450", "lid_fastening": "inserts", "hinge_fastening": "insert",
+                      "power_orient": "y", "lid_screw_flush": True},
 }
 ```
 
@@ -138,7 +140,9 @@ POWERS["aa2"] = PowerSpec("2×AA holder", 58.0, 32.0, 16.0, cells=2, cell_mass=2
 
 The power block sits in the back-left corner with `power_gap` around it and `power_lead_gap` (1.5 mm) at the
 right end, where holders usually bring out their leads. When it is narrower than the case, a low fence keeps it
-in place. The divider to the right is full height only at its ends, so leads can cross it anywhere.
+in place. The divider to the right is full height only at its ends, so leads can cross it anywhere. With
+`power_orient="y"` the block is turned: `l` runs from the back wall to the front, the leads come out at the back
+wall, and `power_lead_gap` is left both at the back and on the right, where the leads run forward to the divider.
 
 ## Options
 
@@ -150,9 +154,26 @@ in place. The divider to the right is full height only at its ends, so leads can
 | `driver` | `False` (default), `True` | slots for a 15 × 10 mm perfboard that stands upright, components ≤ 6 mm on one side |
 | `led_count` | 1 (default), 2 | wider nose with two LEDs 7 mm apart (`led_pitch`) for more range; drive them through the transistor driver |
 | `reset_button` | `True` (default), `False` | external 6 × 6 mm button under a paperclip hole in the lid; the XIAO also has its own button |
+| `power_orient` | `"x"` (default), `"y"` | the power source lies along the case with its leads towards the spine, or turned front to back with its leads at the back wall. A long flat cell turned this way makes the case shorter and a little deeper (`liion_compact`: 71.3 × 57.8 mm instead of 87.8 × 53.8). The leads get `power_lead_gap` at the back and on the right; `check.py` treats them as a `power_lead_t` (1.2 mm) bundle lying against the cell |
+| `lid_screw_flush` | `False` (default), `True` | only with `lid_fastening="inserts"`: the two M3 socket head screws sit in counterbores, their heads `cbore_sink` (0.2 mm) below the lid top. The tray bosses end lower by the counterbore depth (3.2 mm) and bosses on the lid underside reach down to them, so the insert and the M3 × 10 screw keep their engagement |
+| `cbore_d`, `cbore_sink`, `cbore_seat` | 6.0, 0.2, 2.0 | counterbore diameter (for the 5.5 mm DIN 912 head), head top below the lid top, plastic under the head down to the bottom of the lid boss. A wider counterbore thins the wall of the lid boss around it; `check.py` wants two `nozzle` lines (0.8 mm) there, which the 8 mm boss gives up to `cbore_d` = 6.0 |
+| `cbore_bridge` | `True` (default), `False` | prints the floor of each counterbore as a two-layer stepped bridge (a slot as wide as the screw hole, then a square), so the lid needs no supports; it assumes 0.2 mm layers (`layer`); with `False` the floor is a plain ring around the screw hole, which needs supports, and `check.py` fails |
 
 The IR receiver and the driver share an extra 13 mm bay (`aux_w`) between the battery and the board, so the
 case gets longer when either is enabled.
+
+Flush lid screws need height: with an M3 × 10 screw the hole under the insert must stay 1 mm above the floor,
+so the case cannot get lower than about 18.1 mm. With M3 × 8 screws `liion_compact` can come down to 16.9 mm:
+
+```python
+VARIANTS["liion_low"] = {**VARIANTS["liion_compact"], "interior_min_h": 12.5, "lid_screw_len": 8.0,
+                         "cheek_r": 5.5, "nose_axis_z": 10.9}
+```
+
+The smaller cheeks let the hinge axis stay at 10.9 mm with the cheeks still below the lid top; any lower and the
+nose at 0° reaches below the bottom of the case, which `check.py` rejects. `check.py` passes this variant with no
+margin to spare (at 0° the nose comes down to the bottom of the case, and only the feet keep it off the table),
+and it has not been printed.
 
 ## Nose height and angle
 
@@ -220,16 +241,24 @@ overhang check accepts.
   `insert_wall_min` of plastic around it over the insert length; the boss hole stays at least 1 mm above the
   floor and the cheek pocket leaves at least 1 mm of shoulder; the lid screws go through the whole insert and
   stop at least 0.5 mm short of the bottom of the hole; the lid holes, insert pockets and tail holes are
-  coaxial; the hinge bolt engages at least `hinge_engage_min` of its insert and sticks out no more than 3 mm.
+  coaxial; the hinge bolt engages at least `hinge_engage_min` of its insert and sticks out no more than 3 mm;
+- with flush lid screws (`lid_screw_flush`): the heads end 0–0.5 mm below the lid top, rest on their seats
+  (neither hovering over them nor cutting into them) and have at least 0.2 mm around them in the counterbore;
+  each lid boss rests on its tray boss and keeps `fit_gap` from the walls; the seat under the head is at least
+  1.2 mm thick and, with the stepped bridge cut out of it, at least 85 % solid; the wall around each counterbore
+  is at least two `nozzle` lines thick, and the two layers over it leave a slot and then a square (the stepped
+  bridge), so the lid prints without supports;
+- with a turned power source (`power_orient="y"`): the lead path (a `power_lead_t` bundle along the back and
+  right faces of the cell, running forward past the rear lid boss) keeps at least 0.1 mm from the case and the lid.
 
 ## Layout and coordinates
 
 X runs along the front edge (left to right when you look at the TV from behind the box), Y from the back wall
 (facing the user, y = 0) to the front wall (facing the TV), Z up from the bottom of the case. Left to right:
 power bay → spine (wiring channel with the diode, lid screw bosses) → optional aux bay (IR receiver, driver) →
-board bay. The board's USB-C is at the back wall, the slide switch is in the right wall near the front, the
-reset button is at the front of the board bay, the LED wires come in at its front-left corner, and the nose is
-in front of that corner.
+board bay. The power source brings its leads out towards the spine, or, turned, at the back wall. The board's
+USB-C is at the back wall, the slide switch is in the right wall near the front, the reset button is at the front
+of the board bay, the LED wires come in at its front-left corner, and the nose is in front of that corner.
 
 ## Known limitations
 
@@ -244,5 +273,7 @@ in front of that corner.
 - With `hinge_fastening="insert"` nothing locks the hinge bolt (there is no nyloc nut), so turning the nose can
   slowly loosen it. Put a drop of threadlocker on the last few threads, or an M3 spring washer under the head.
 - The battery holder has 0.5 mm of play under the lid; a thin foam pad stops it rattling.
+- With a turned cell the leads have 1.5 mm at the back and on the right. Thick leads, or a protection board that
+  sticks out of the end of the cell, need a larger `power_lead_gap`.
 - Only bare IR receivers fit, not receiver modules soldered to a small PCB.
 - 18650 holders come 17.7–21.5 mm tall; above about 20 mm the case exceeds 25 mm and `check.py` reports it.

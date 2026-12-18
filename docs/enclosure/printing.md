@@ -21,13 +21,15 @@ Ready STL files are in `enclosure/out/<variant>/`. Pick the variant that matches
 | `xiao` | XIAO nRF52840 | 3×AA holder | 93.3 × 53.8 × 20.9 | |
 | `liion` | SuperMini / nice!nano | LiPo 103450 | 86.3 × 53.8 × 18.4 | charges over USB-C |
 | `liion_inserts` | SuperMini / nice!nano | LiPo 103450 | 87.8 × 53.8 × 18.4 | as `liion`, with M3 heat-set inserts in the lid bosses and the hinge (no nut, no self-tapping screws) |
+| `liion_compact` | SuperMini / nice!nano | LiPo 103450 | 71.3 × 57.8 × 18.4 | as `liion_inserts`, with the cell turned front to back and the lid screw heads flush with the lid |
 | `aaa` | SuperMini / nice!nano | 3×AAA holder | 88.3 × 53.8 × 18.4 | |
 | `li18650` | SuperMini / nice!nano | 1×18650 holder | 111.3 × 53.8 × 23.9 | charges over USB-C |
 | `full` | SuperMini / nice!nano | 3×AA holder | 107.7 × 53.8 × 20.9 | IR receiver in the back wall, driver, 2 LEDs, snap lid |
 | `xiao_ir_lid` | XIAO nRF52840 | 1×18650 holder | 124.3 × 41.5 × 23.9 | IR receiver in the lid, driver |
 
-`build.py` writes `default`, `xiao`, `liion` and `liion_inserts` by default; `build.py --all` writes every variant (see
-[customizing.md](customizing.md#building)). The nose with the hinge cheeks adds about 15 mm to the depth.
+`build.py` writes `default`, `xiao`, `liion`, `liion_inserts` and `liion_compact` by default; `build.py --all`
+writes every variant (see [customizing.md](customizing.md#building)). The nose with the hinge cheeks adds about
+15 mm to the depth.
 
 **Measure your parts before printing.** Battery holders differ by a millimetre or two between makers, and
 SuperMini clones are not all the same length. If your parts differ from the table in
@@ -41,8 +43,9 @@ Each variant has three parts:
 | `lid.stl` | outer (top) face down, as exported | 11 g | 25 min |
 | `nose.stl` | flat back face down, LED hole up, as exported | 1 g | 5 min |
 
-(Figures are for `default`; `liion` needs tray ≈ 23 g / 51 min, lid ≈ 10 g / 23 min, nose ≈ 1 g. Times are a
-rough estimate for a 0.4 mm nozzle at moderate speed.)
+(Figures are for `default`; `liion` needs tray ≈ 23 g / 51 min, lid ≈ 10 g / 23 min, nose ≈ 1 g, and
+`liion_compact` tray ≈ 21 g / 46 min, lid ≈ 9 g / 20 min. Times are a rough estimate for a 0.4 mm nozzle at
+moderate speed.)
 `assembly.stl` is the whole device with the components drawn as blocks, for viewing only — do not print it.
 
 The STL files are already in print orientation. None of them needs supports: the small horizontal holes
@@ -50,6 +53,12 @@ The STL files are already in print orientation. None of them needs supports: the
 cheek (`liion_inserts`) is a teardrop with a flat top (a ~1.9 mm bridge), and everything else that hangs is a
 short bridge — the USB-C window (~8 mm), the foot recesses (8 mm), the optional IR window (6 mm) — or a ledge
 under 2 mm.
+
+In the `liion_compact` lid the screw counterbores face the bed. The floor of each counterbore is printed in the air
+over it as a stepped bridge: the first layer leaves a 3.4 mm slot across the counterbore, the second a 3.4 mm
+square, then the round screw hole follows. Each layer bridges onto the one below it, so no supports are needed, and
+the hole stays open: there is nothing to drill out. The steps assume 0.2 mm layers, so print at least the first
+3.6 mm of the lid at 0.2 mm.
 
 ## Print settings
 
@@ -102,6 +111,10 @@ hardware:
 
 No nut and no self-tapping screws. The cell, switch, button and feet are the same as for `liion`.
 
+`liion_compact` takes exactly the same parts as `liion_inserts`: three inserts, the M3 × 20 hinge screw and two
+M3 × 10 DIN 912 lid screws, whose heads end up flush in counterbores in the lid. The cell has to bring its leads
+out of one short end (the protection board end), as 103450 cells usually do.
+
 ## Assembly
 
 The picture `enclosure/out/<variant>/render_exploded.png` shows where everything goes;
@@ -113,7 +126,10 @@ sections through a lid boss and the hinge cheek.
    - *Lid bosses* (the two posts between the bays): stand the insert on the hole, narrow end down, and press it
      straight down with the iron, slowly and without forcing, until it is just below flush with the boss top.
      Take the iron away and at once press a flat cold metal object (the flat of a spanner, a steel ruler) on top
-     to seat it square; trim any rim of pushed-up plastic with a knife.
+     to seat it square; trim any rim of pushed-up plastic with a knife. In `liion_compact` the boss tops are
+     3.2 mm below the rim of the wall, 4 mm from the back and front walls: the lid reaches down to them with
+     bosses of its own. A plain round iron tip fits; the seating object has to be narrower than 8 mm there (the
+     flat end of a drill bit shank or a bolt head).
    - *Hinge cheek* (the right one, without the angle scale): the pocket is horizontal, so hold the iron
      horizontal and press the insert in from the right side, square to the cheek, until it is flush with the
      outer face. Do not push deeper: the thin wall behind the pocket must stay. While the plastic is still warm,
@@ -161,10 +177,15 @@ sections through a lid boss and the hinge cheek.
    (`liion`, `li18650`) goes in the same way, leads at the right end. It connects straight to the board's
    battery pads through the switch, no diode. Do not pierce, crush or short the cell. On a SuperMini, flash the
    `-liion` firmware ([flash.md](../firmware/flash.md#release-files)).
+   In `liion_compact` the cell lies front to back, with its lead end towards the back wall (the USB-C side). Run
+   the wires along the back wall to the right back corner of the bay, then forward between the cell and the
+   divider, past the rear lid boss, and over the low part of the divider into the channel. Keep them flat against
+   the cell: there is 1.5 mm at the back and on the right.
 11. **Lid.** Check that no wire sits over a lid finger or the top of the switch, close the lid and drive the two
    screws in until snug. Do not overtighten: the pilot holes are in plastic. With inserts, use the two M3 × 10
-   socket head screws and tighten them snug only. The snap lid clicks in at three points; to open it, lift the
-   edge near the left wall first.
+   socket head screws and tighten them snug only. In `liion_compact` the heads sink into the lid and end
+   0.2 mm below its top; the bosses under the lid sit on the tray bosses. The snap lid clicks in at three points;
+   to open it, lift the edge near the left wall first.
 12. **Feet.** Stick the four feet into the recesses under the case.
 
 ## Aiming the nose
