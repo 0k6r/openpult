@@ -34,4 +34,16 @@ uint16_t ble_notify_max(struct bt_conn *conn);
 /* One Capture notification. -ENOMEM: retry later; -ENOTCONN/-EINVAL: give up. */
 int ble_notify_capture(struct bt_conn *conn, const uint8_t *data, uint16_t len);
 
+/* A client is pairing, key distribution included: false again once its bond is in
+ * flash or the pairing has failed. */
+bool ble_pairing_in_progress(void);
+
+/*
+ * Before power-off: stops advertising for good, disconnects every client (reason
+ * "remote device powered off"), waits up to 1 s for the links to close and disables
+ * the stack. Not from the system or the Bluetooth work queue: the host needs both to
+ * complete a disconnection.
+ */
+void ble_shutdown(void);
+
 #endif /* BLE_H_ */

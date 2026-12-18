@@ -89,6 +89,12 @@ CONFIG_OPENPULT_BATT_CELLS=1
 CONFIG_OPENPULT_BATT_DIODE_MV=0
 ```
 
+A Li-ion preset also gets the deep-discharge cutoff (`CONFIG_OPENPULT_BATT_CUTOFF`, on by default;
+[power.md](../hardware/power.md#deep-discharge-cutoff)). The firmware sees USB, and wakes from the cutoff, only
+through the chip's `VBUS` pin (USBREGSTATUS.VBUSDETECT). A board with a working USB bootloader drive routes USB
+5 V there. If a board does not, plugging in cannot wake the bridge and the cutoff cannot tell that a charger is
+connected: set `CONFIG_OPENPULT_BATT_CUTOFF=n` in its `.conf`.
+
 Check the board's link address too: a UF2 board must link the application into its code partition
 (`CONFIG_USE_DT_CODE_PARTITION=y`). The build prints `start address:` for the `.uf2` — it must match the
 bootloader (0x26000 for S140 6.x layouts, 0x27000 for S140 7.x).

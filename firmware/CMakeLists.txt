@@ -20,6 +20,7 @@ target_sources(app PRIVATE
   src/battery.c
   src/battery_curve.c
 )
+target_sources_ifdef(CONFIG_OPENPULT_BATT_CUTOFF app PRIVATE src/battery_guard.c)
 
 if(CONFIG_SOC_FAMILY_NORDIC_NRF)
   target_sources(app PRIVATE

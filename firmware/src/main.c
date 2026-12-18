@@ -5,10 +5,12 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/pm/device.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
 
 #include "battery.h"
 #include "battery_curve.h"
+#include "battery_guard.h"
 #include "ble.h"
 #include "hw.h"
 #include "ir.h"
@@ -67,6 +69,9 @@ static uint8_t status_flags(void)
 	} else if (battery_measured && battery_low(battery_mv, CONFIG_OPENPULT_BATT_CELLS, CHEMISTRY)) {
 		flags |= IRP_FLAG_BATTERY_LOW;
 	}
+	if (IS_ENABLED(CONFIG_OPENPULT_BATT_LI_ION) && !IS_ENABLED(CONFIG_OPENPULT_USB_POWERED)) {
+		flags |= IRP_FLAG_RECHARGEABLE;
+	}
 	return flags;
 }
 
@@ -117,6 +122,113 @@ static void status_notify(void)
 	k_work_submit(&status_work);
 }
 
+#if defined(CONFIG_OPENPULT_BATT_CUTOFF)
+
+#define GUARD_GAP_S 30
+#define BATTERY_CONFIRM K_SECONDS(GUARD_GAP_S)
+#define BOOT_SAMPLES 3
+#define BOOT_SAMPLE_GAP K_MSEC(50)
+
+static const struct battery_guard_cfg guard_cfg = {
+	.cutoff_cell_mv = CONFIG_OPENPULT_BATT_CUTOFF_MV,
+	.resume_cell_mv = CONFIG_OPENPULT_BATT_RESUME_MV,
+	.cells = CONFIG_OPENPULT_BATT_CELLS,
+	.samples = 2,
+	.min_gap_s = GUARD_GAP_S,
+};
+static struct battery_guard guard;
+static K_SEM_DEFINE(power_off_sem, 0, 1);
+
+BUILD_ASSERT(CONFIG_OPENPULT_BATT_CUTOFF_MV > BATTERY_GUARD_FLOOR_CELL_MV);
+
+static FUNC_NORETURN void power_off(void)
+{
+	/* Links first: until they are down a write can queue new IR. */
+	ble_shutdown();
+	ir_shutdown();
+	if (led.port) {
+		(void)gpio_pin_set_dt(&led, 0);
+	}
+	/* System OFF wakes on VBUS rising: with USB already there it would never wake.
+	 * USB plugged in after this check stays unseen: replug it or press reset. */
+	if (platform_usb_present()) {
+		sys_reboot(SYS_REBOOT_COLD);
+	}
+	platform_power_off();
+}
+
+/* Returns when to measure next. */
+static k_timeout_t cutoff_check(uint16_t mv, uint32_t activity)
+{
+	/* A press started since the reading, learning (60 s at most) or pairing (until the
+	 * bond is in flash; SMP times out after 30 s) puts the power-off off. */
+	bool busy = ir_transmitting() || ir_learning() || ble_pairing_in_progress();
+
+	switch (battery_guard_decide(&guard, &guard_cfg, mv, platform_usb_present(),
+				     (uint32_t)(k_uptime_get() / MSEC_PER_SEC), activity, busy)) {
+	case BATTERY_GUARD_RECHECK:
+		LOG_WRN("battery %u mV: below the cutoff", mv);
+		return BATTERY_CONFIRM;
+	case BATTERY_GUARD_POWER_OFF:
+		LOG_WRN("battery %u mV: powering off", mv);
+		k_sem_give(&power_off_sem);
+		return BATTERY_PERIOD;
+	default:
+		return BATTERY_PERIOD;
+	}
+}
+
+/* ble_shutdown() waits for the host, which completes disconnections on the system work
+ * queue (TX notify): it cannot run in battery_fn(). The main thread does it. */
+static void cutoff_wait(void)
+{
+	k_sem_take(&power_off_sem, K_FOREVER);
+	power_off();
+}
+
+/* Without USB, a cell the cutoff has switched off must not boot again from a reset
+ * once it has recovered a little at rest. A failed or implausible measurement boots. */
+static void cutoff_boot_check(void)
+{
+	uint16_t best = 0;
+	bool measured = false;
+
+	for (int i = 0; i < BOOT_SAMPLES; i++) {
+		uint16_t mv;
+
+		if (i > 0) {
+			k_sleep(BOOT_SAMPLE_GAP);
+		}
+		if (battery_measure_mv(&mv) == 0) {
+			best = MAX(best, mv);
+			measured = true;
+		}
+	}
+	if (measured && !battery_guard_boot_ok(&guard_cfg, best, platform_usb_present())) {
+		LOG_WRN("battery %u mV: too low to start without USB", best);
+		platform_power_off();
+	}
+}
+
+#else
+
+static k_timeout_t cutoff_check(uint16_t mv, uint32_t activity)
+{
+	ARG_UNUSED(mv);
+	ARG_UNUSED(activity);
+	return BATTERY_PERIOD;
+}
+
+static void cutoff_boot_check(void)
+{
+}
+
+static void cutoff_wait(void)
+{
+}
+
+#endif /* CONFIG_OPENPULT_BATT_CUTOFF */
+
 /* Battery: never measured while transmitting, the LED current sags the cells. */
 static void battery_fn(struct k_work *work)
 {
@@ -143,7 +255,7 @@ static void battery_fn(struct k_work *work)
 	ble_set_battery_level(battery_percent(mv, CONFIG_OPENPULT_BATT_CELLS, CHEMISTRY));
 	LOG_INF("battery %u mV", mv);
 	status_notify();
-	k_work_reschedule(&battery_work, BATTERY_PERIOD);
+	k_work_reschedule(&battery_work, cutoff_check(mv, activity));
 }
 
 static void reboot_fn(struct k_work *work)
@@ -302,6 +414,8 @@ int main(void)
 		err = battery_init();
 		if (err) {
 			LOG_ERR("battery: %d", err);
+		} else {
+			cutoff_boot_check();
 		}
 	}
 	err = ble_init(&ble_cb);
@@ -314,5 +428,6 @@ int main(void)
 	} else {
 		k_work_schedule(&battery_work, K_NO_WAIT);
 	}
+	cutoff_wait();
 	return 0;
 }

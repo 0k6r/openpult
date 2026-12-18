@@ -40,8 +40,9 @@ public enum BlasterError: Error, Equatable, LocalizedError {
             return String(localized: "The IR bridge isn't connected yet.", bundle: .module, comment: "Error: no bridge has been paired.")
         case .unreachable:
             return String(
-                localized: "The bridge isn't responding. Make sure it's on and nearby, and that the batteries aren't dead.",
-                bundle: .module, comment: "Error: the IR bridge cannot be reached over Bluetooth."
+                localized: "The bridge isn't responding. Make sure it's on and nearby, and that it has power: fresh batteries, a charged battery or USB.",
+                bundle: .module,
+                comment: "Error: the IR bridge cannot be reached over Bluetooth. It runs on replaceable batteries, on a rechargeable battery or from USB."
             )
         case .pairingFailed:
             return String(
@@ -93,7 +94,7 @@ public enum BlasterError: Error, Equatable, LocalizedError {
 }
 
 /// Connection to the «OpenPult» bridge: connects while the app is in the foreground,
-/// drops the link when idle or in the background to save the bridge's batteries.
+/// drops the link when idle or in the background to save the bridge's battery.
 ///
 /// Commands are written strictly in the order `send` was called, even when several
 /// presses pile up while the link is still coming up.
@@ -266,6 +267,11 @@ public final class BlasterSession {
     /// Whether learning can work: the bridge reported a receiver (unknown → let the user try).
     public var canLearn: Bool {
         status?.capabilities.map { $0.contains(.learn) } ?? true
+    }
+
+    /// What powers the bridge: from its Status, or from the last one it sent while the link is still coming up.
+    public var power: BridgePower {
+        BridgePower(status: status, saved: target)
     }
 
     /// Whether the bridge reported a UF2 bootloader (unknown → assume yes, the bridge answers 0x85 otherwise).
@@ -655,6 +661,7 @@ public final class BlasterSession {
             if let value = BlasterStatus(data: data) {
                 status = value
                 usesLegacyProtocol = !value.supportsPlay
+                rememberPower(of: value)
             }
 
         case .capture(let data):
@@ -664,6 +671,24 @@ public final class BlasterSession {
         case .firmware(let version):
             firmwareVersion = version
         }
+    }
+
+    /// Keeps the power source with the bridge, so the next launch names it right before the bridge answers.
+    private func rememberPower(of value: BlasterStatus) {
+        if var candidate = pairingCandidate {
+            // Saved together with the candidate once pairing completes.
+            candidate.isRechargeable = value.isRechargeable
+            candidate.isExternallyPowered = value.isExternallyPowered
+            pairingCandidate = candidate
+            return
+        }
+        guard var bridge = saved,
+              bridge.isRechargeable != value.isRechargeable || bridge.isExternallyPowered != value.isExternallyPowered
+        else { return }
+        bridge.isRechargeable = value.isRechargeable
+        bridge.isExternallyPowered = value.isExternallyPowered
+        saved = bridge
+        store.savedBlaster = bridge
     }
 
     private func map(_ error: BlasterLinkError) -> BlasterError {

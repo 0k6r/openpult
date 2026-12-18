@@ -2,7 +2,7 @@
 
 Zephyr firmware for the openpult BLE → IR bridge (nRF52840). It plays any IR signal the app describes (carrier,
 duty cycle, timings, intro and repeat sections), learns codes with an optional receiver, and runs for a year or
-more on 3×AA.
+more on 3×AA, or on a LiPo cell charged over USB (`liion.conf`, with a deep-discharge cutoff).
 
 - Protocol (contract with the app): [PROTOCOL.md](PROTOCOL.md)
 - Build: [docs/firmware/build.md](../docs/firmware/build.md) · Flash: [docs/firmware/flash.md](../docs/firmware/flash.md)

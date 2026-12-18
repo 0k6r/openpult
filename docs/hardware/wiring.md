@@ -32,6 +32,28 @@ P0.11 P1.04 P1.06`; right column: `B+ GND RST 3V3 P0.31 P0.29 P0.02 P1.15 P1.13 
 | `P0.17` | 220 Ω → IR LED anode |
 | `RST` | push button to `GND` |
 
+### Minimal, Li-ion
+
+```
+ + LiPo ──► SS12D00 ──── B+            protected cell, no diode
+ − LiPo ──────────────── GND
+
+ P0.17 ──[ 220 Ω ]──►|── GND            IR LED as above
+
+ RST ──[ button ]── GND
+```
+
+| Pin | Part |
+|---|---|
+| `B+` | cell + through the switch, no diode |
+| `GND` | cell −, LED cathode, button |
+| `P0.17` | 220 Ω → IR LED anode |
+| `RST` | push button to `GND` |
+
+The board charges the cell over USB-C while the switch is ON. Flash the `-liion` firmware, never the 3×AA one, and
+never fit AA cells to this wiring: without the diode the charger feeds them. Rules and battery life:
+[power.md](power.md#li-ion-supermini). For range + learning on a LiPo cell, wire the cell the same way.
+
 ### Range + learning
 
 ```
@@ -149,7 +171,9 @@ From `VBUS` (5 V) use 33–39 Ω per LED for ~100 mA: (5.0 − 1.4 − 0.2) / 0.
 
 ## Checks before closing the case
 
-1. Measure the voltage on `B+`/`VDDH` (battery minus ~0.1–0.25 V) and `3V3`/`VDD` (≈3.3 V; if it reads ≈1.8 V
-   the regulator output is not configured in UICR and the LED will be weak).
+1. Measure the voltage on `B+`/`VDDH` (battery minus ~0.1–0.25 V; with a Li-ion cell and no diode, the cell
+   voltage) and `3V3`/`VDD` (≈3.3 V; if it reads ≈1.8 V the regulator output is not configured in UICR and the
+   LED will be weak).
 2. Measure the idle current: [measuring-current.md](../usage/measuring-current.md).
 3. Press a button in the app and watch the LED through a phone camera.
+4. With a Li-ion cell: charge current and cutoff, see the [bench checks](power.md#bench-checks).

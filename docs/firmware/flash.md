@@ -1,5 +1,21 @@
 # Flashing
 
+## Release files
+
+Releases on GitHub carry one file per build. Pick the one that matches your board and battery:
+
+| Build | File |
+|---|---|
+| SuperMini / nice!nano, 3×AA or 3×AAA with the diode | `openpult-promicro_nrf52840-release.uf2` |
+| SuperMini / nice!nano, Li-ion cell without the diode | `openpult-promicro_nrf52840-liion-release.uf2` |
+| XIAO nRF52840, Li-ion cell on `BAT` | `openpult-xiao_ble-release.uf2` |
+| XIAO nRF52840, 3×AA on `5V` | none: build your own with `CONFIG_OPENPULT_USB_POWERED=y` ([boards.md](../hardware/boards.md#notes-per-board)) |
+| Feather nRF52840 Express | `openpult-adafruit_feather_nrf52840-release.uf2` |
+| nRF52840 Dongle | `openpult-nrf52840dongle-release.hex` |
+
+The `-debug` files are the [debug build](build.md#debug-build), for the bench. Never flash the 3×AA file on a
+Li-ion build: it has no deep-discharge cutoff ([power.md](../hardware/power.md#li-ion-supermini)).
+
 ## UF2 boards (SuperMini / nice!nano, XIAO nRF52840, Feather nRF52840)
 
 These boards ship with an Adafruit-style UF2 bootloader: in bootloader mode they appear as a USB drive and accept a
@@ -16,11 +32,12 @@ These boards ship with an Adafruit-style UF2 bootloader: in bootloader mode they
    | XIAO nRF52840 | `XIAO-SENSE` (also on the non-Sense board) |
    | Feather nRF52840 Express | `FTHR840BOOT` |
 
-3. Copy `zephyr.uf2` to the drive. The board writes it and restarts; the drive disappears. macOS may complain that
-   the disk was not ejected properly — that is expected.
+3. Copy `zephyr.uf2` (or the [release file](#release-files)) to the drive. The board writes it and restarts; the
+   drive disappears. macOS may complain that the disk was not ejected properly — that is expected.
 
 The battery may stay connected: on the SuperMini the Schottky diode stops the on-board charger from pushing current
-into the AA cells ([power.md](../hardware/power.md)).
+into the AA cells ([power.md](../hardware/power.md)). A Li-ion cell may stay connected too; with the switch ON it
+charges while the board is on USB.
 
 ### Without touching the board
 

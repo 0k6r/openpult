@@ -433,13 +433,13 @@
         }
       }
     },
-    "The bridge isn't responding. Make sure it's on and nearby, and that the batteries aren't dead." : {
-      "comment" : "Error: the IR bridge cannot be reached over Bluetooth.",
+    "The bridge isn't responding. Make sure it's on and nearby, and that it has power: fresh batteries, a charged battery or USB." : {
+      "comment" : "Error: the IR bridge cannot be reached over Bluetooth. It runs on replaceable batteries, on a rechargeable battery or from USB.",
       "localizations" : {
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Приставка не отвечает. Проверьте, что она включена, стоит рядом и батарейки не сели."
+            "value" : "Приставка не отвечает. Проверьте, что она включена, стоит рядом и у неё есть питание: свежие батарейки, заряженный аккумулятор или USB."
           }
         }
       }

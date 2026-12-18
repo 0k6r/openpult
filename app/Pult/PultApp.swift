@@ -54,7 +54,10 @@ struct PultApp: App {
             }
         }
         // Simulator testing of the IR mode with a fake bridge: -PultDebugBlaster YES
-        let link: BlasterLink = arguments.bool(forKey: "PultDebugBlaster") ? DebugBlasterLink() : CoreBluetoothBlasterLink()
+        // (a rechargeable one with -PultDebugBlasterLiIon YES)
+        let link: BlasterLink = arguments.bool(forKey: "PultDebugBlaster")
+            ? DebugBlasterLink(rechargeable: arguments.bool(forKey: "PultDebugBlasterLiIon"))
+            : CoreBluetoothBlasterLink()
         #else
         let link: BlasterLink = CoreBluetoothBlasterLink()
         #endif

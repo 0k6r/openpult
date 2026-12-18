@@ -2,16 +2,22 @@
 import Foundation
 import BraviaKit
 
-/// A fake bridge for the simulator (launch argument `-PultDebugBlaster YES`).
+/// A fake bridge for the simulator (launch argument `-PultDebugBlaster YES`; add `-PultDebugBlasterLiIon YES`
+/// for a bridge with a rechargeable cell).
 @MainActor
 final class DebugBlasterLink: BlasterLink {
     var onEvent: ((BlasterLinkEvent) -> Void)?
     let maxWriteLength = 182
+    private let rechargeable: Bool
     private let bridge = DiscoveredBlaster(id: UUID(uuidString: "0B1A57E2-0000-4000-8000-000000000001")!, name: "OpenPult", rssi: -48)
     private var captures: UInt8 = 0
     private var connected = false
     /// Bumped on disconnect so delayed callbacks of an old attempt are dropped.
     private var generation = 0
+
+    init(rechargeable: Bool = false) {
+        self.rechargeable = rechargeable
+    }
 
     func startScan() {
         onEvent?(.availability(.poweredOn))
@@ -28,9 +34,11 @@ final class DebugBlasterLink: BlasterLink {
             link.connected = true
             link.onEvent?(.ready)
             link.onEvent?(.battery(87))
-            link.onEvent?(.firmware("2.0.0-debug"))
-            // Protocol 2, 4500 mV, caps: PLAY + LEARN + UF2, max blob 576.
-            link.onEvent?(.status(Data([2, 0, 0x94, 0x11, 8, 0, 12, 0, 0b1011, 0x40, 0x02, 0])))
+            link.onEvent?(.firmware(link.rechargeable ? "2.1.0-debug" : "2.0.0-debug"))
+            // Protocol 2, 3×AA at 4500 mV or a Li-ion cell (flags bit5) at 3900 mV,
+            // caps: PLAY + LEARN + UF2, max blob 576.
+            let flagsAndMillivolts: [UInt8] = link.rechargeable ? [0x20, 0x3C, 0x0F] : [0, 0x94, 0x11]
+            link.onEvent?(.status(Data([2] + flagsAndMillivolts + [8, 0, 12, 0, 0b1011, 0x40, 0x02, 0])))
         }
     }
 

@@ -33,6 +33,7 @@ enum irp_opcode {
 #define IRP_FLAG_BATTERY_LOW 0x04u
 #define IRP_FLAG_LEARNING 0x08u
 #define IRP_FLAG_EXT_POWER 0x10u
+#define IRP_FLAG_RECHARGEABLE 0x20u /* static per build: the battery is a Li-ion cell */
 
 /* Status caps */
 #define IRP_CAP_PLAY 0x01u

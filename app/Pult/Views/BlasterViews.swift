@@ -11,7 +11,7 @@ struct BlasterSetupView: View {
         NavigationStack {
             List {
                 Section {
-                    StepRow(number: 1, text: "Insert the batteries and turn on the bridge with its switch.")
+                    StepRow(number: 1, text: "Turn on the bridge with its switch (put batteries in first) or plug it into USB. A rechargeable bridge charges only while it's on.")
                     StepRow(number: 2, text: "Choose OpenPult below within 2 minutes of turning it on.")
                     StepRow(number: 3, text: "When your iPhone asks to pair, tap Pair.")
                 } header: {
@@ -126,15 +126,27 @@ struct BlasterInfoSheet: View {
             List {
                 Section {
                     LabeledContent("Status", value: connectionText(blaster))
-                    LabeledContent("Batteries", value: batteryText(blaster))
+                    switch blaster.power {
+                    case .batteries:
+                        LabeledContent("Batteries", value: batteryText(blaster))
+                    case .rechargeable:
+                        LabeledContent("Battery", value: batteryText(blaster))
+                    case .external:
+                        LabeledContent("Power Source", value: "USB")
+                    }
                     if let version = blaster.firmwareVersion {
                         LabeledContent("Firmware", value: version)
                     }
                 } header: {
                     Text(blaster.saved?.name ?? "OpenPult")
                 } footer: {
-                    if blaster.status?.isBatteryLow == true {
+                    switch blaster.power.lowBatteryHint(isLow: blaster.status?.isBatteryLow == true) {
+                    case .replaceBatteries:
                         Text("The batteries are running low. Replace all three at once.")
+                    case .chargeBattery:
+                        Text("The battery is running low. Charge the bridge over USB; if it has a power switch, keep it on while charging.")
+                    case nil:
+                        EmptyView()
                     }
                 }
 

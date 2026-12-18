@@ -38,6 +38,8 @@ struct conn_slot {
 	struct bt_conn *conn;
 	struct k_work_delayable encrypt_timeout;
 	struct k_work_delayable idle_timeout;
+	/* From pairing_accept() to pairing_complete() or pairing_failed(); SMP reports one
+	 * of them on success, error, its 30 s timeout and disconnection. */
 	bool pairing;
 };
 
@@ -60,6 +62,7 @@ static int64_t fast_until_ms;   /* fast interval until this uptime */
 static struct k_spinlock fast_lock;
 static struct k_work_delayable pairing_window_work;
 static struct k_work client_ready_work;
+static atomic_t shut_down; /* ble_shutdown(): advertising stays off */
 
 static const struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
@@ -230,6 +233,12 @@ static void adv_update(struct k_work *work)
 {
 	ARG_UNUSED(work);
 
+	/* Every path that (re)starts advertising runs through here: the retry below,
+	 * disconnected(), recycled() and connected(). */
+	if (IS_ENABLED(CONFIG_OPENPULT_BATT_CUTOFF) && atomic_get(&shut_down)) {
+		return;
+	}
+
 	k_spinlock_key_t key = k_spin_lock(&fast_lock);
 	int64_t fast_left = fast_until_ms - k_uptime_get();
 
@@ -368,7 +377,9 @@ static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_
 	if (err || level < BT_SECURITY_L2) {
 		return;
 	}
-	slot->pairing = false;
+	/* While pairing, this may come before or after pairing_complete() (the keys from the
+	 * phone can still be on the way), so slot->pairing is left to pairing_complete()
+	 * (bond stored) and pairing_failed(). */
 	k_work_cancel_delayable(&slot->encrypt_timeout);
 	k_work_submit(&client_ready_work);
 }
@@ -402,6 +413,7 @@ static const struct bt_conn_auth_cb auth_callbacks = {
 static void pairing_complete(struct bt_conn *conn, bool bonded)
 {
 	LOG_INF("paired, bonded %d", bonded);
+	/* SMP has stored the bond (bt_keys_store) before this callback. */
 	slot_of(conn)->pairing = false;
 	app->pairing_changed();
 }
@@ -433,6 +445,62 @@ static void pairing_window_fn(struct k_work *work)
 	ARG_UNUSED(work);
 	app->pairing_changed();
 }
+
+#if defined(CONFIG_OPENPULT_BATT_CUTOFF)
+/* The central acknowledges the termination within a few connection intervals. */
+#define SHUTDOWN_POLL K_MSEC(10)
+#define SHUTDOWN_POLLS 100
+
+bool ble_pairing_in_progress(void)
+{
+	bool pairing = false;
+	k_spinlock_key_t key = k_spin_lock(&slots_lock);
+
+	ARRAY_FOR_EACH(slots, i) {
+		pairing |= slots[i].conn != NULL && slots[i].pairing;
+	}
+	k_spin_unlock(&slots_lock, key);
+	return pairing;
+}
+
+void ble_shutdown(void)
+{
+	struct k_work_sync sync;
+
+	__ASSERT_NO_MSG(k_current_get() != k_work_queue_thread_get(&k_sys_work_q));
+
+	atomic_set(&shut_down, 1);
+	(void)k_work_cancel_delayable_sync(&adv_work, &sync);
+	(void)bt_le_adv_stop();
+	atomic_set(&adv_mode, ADV_OFF);
+
+	/* disconnected() runs on the Bluetooth work queue after the host has stored the
+	 * link's pending CCC values and after earlier work there, such as writing a new
+	 * bond: once every slot is empty, no flash write is in flight. A link set up while
+	 * advertising was being stopped is caught on the next round. */
+	for (int i = 0; i < SHUTDOWN_POLLS; i++) {
+		ARRAY_FOR_EACH(slots, n) {
+			struct bt_conn *conn = slot_conn_get(&slots[n]);
+
+			if (conn) {
+				(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_POWER_OFF);
+				bt_conn_unref(conn);
+			}
+		}
+		if (conn_count() == 0) {
+			break;
+		}
+		k_sleep(SHUTDOWN_POLL);
+	}
+
+	/* Resets the controller, dropping a link that did not close in time. */
+	int err = bt_disable();
+
+	if (err) {
+		LOG_WRN("bt_disable: %d", err);
+	}
+}
+#endif
 
 int ble_init(const struct ble_callbacks *cb)
 {

@@ -156,7 +156,8 @@ next:       [2…] continuation (split only on varint boundaries)
 ## Status — 12 bytes (read / notify); v1 apps read the first 8
 ```
 [0]    proto_ver = 2
-[1]    flags: bit0 transmitting, bit1 pairing window open, bit2 battery low, bit3 learning, bit4 external power
+[1]    flags: bit0 transmitting, bit1 pairing window open, bit2 battery low, bit3 learning, bit4 external power,
+       bit5 rechargeable battery (firmware ≥ 2.1), bits 6–7 reserved (0)
 [2-3]  battery_mV u16 LE (estimated cell-stack voltage incl. diode drop compensation; 0 if externally powered)
 [4]    queue_free (0..8)
 [5]    last_error (0 = none, otherwise an error code above)
@@ -167,6 +168,9 @@ next:       [2…] continuation (split only on varint boundaries)
 ```
 Notified on connect (once subscribed), when flags or queue_free change, and after every battery measurement.
 The app relies on `proto_ver` and `caps`, not on DIS strings.
+
+Flags bit5 is fixed per build: set by Li-ion builds that are not USB-powered. The app then calls it a battery to
+charge over USB instead of batteries to replace. Firmware 2.0 sends 0.
 
 ## Security / pairing policy
 - LE Secure Connections, Just Works, bonding; up to 2 bonds, the oldest is overwritten.
@@ -182,11 +186,28 @@ The app relies on `proto_ver` and `caps`, not on DIS strings.
 Peripheral requests interval 15–30 ms, latency 0, supervision timeout 4 s.
 
 ## Battery
-- SAADC on VDDHDIV5 at boot, on connect and every 10 minutes, never during IR transmission.
-- `battery_mV = measured_VDDH_mV + CONFIG_OPENPULT_BATT_DIODE_MV` (250 by default).
+- SAADC on VDDHDIV5 (or the board's battery divider) at boot, on connect and every 10 minutes, never during IR
+  transmission.
+- `battery_mV = measured_VDDH_mV + CONFIG_OPENPULT_BATT_DIODE_MV` (250 by default, 0 for Li-ion).
 - Percent from per-cell voltage (`CONFIG_OPENPULT_BATT_CELLS`, 3 by default), piecewise linear:
-  1.50 V → 100, 1.30 V → 60, 1.20 V → 35, 1.10 V → 15, 1.00 V → 0. Low flag below 1.10 V per cell.
+  - alkaline (default): 1.50 V → 100, 1.30 V → 60, 1.20 V → 35, 1.10 V → 15, 1.00 V → 0. Low flag below 1.10 V
+    per cell.
+  - Li-ion (`CONFIG_OPENPULT_BATT_LI_ION`): 4.20 V → 100, 4.00 V → 80, 3.87 V → 60, 3.78 V → 40, 3.70 V → 20,
+    3.60 V → 8, 3.30 V → 0. Low flag below 3.50 V per cell.
 - USB-powered builds (`CONFIG_OPENPULT_USB_POWERED`) report flags bit4 and battery 100 %.
+
+Deep-discharge cutoff (`CONFIG_OPENPULT_BATT_CUTOFF`, Li-ion builds that are not USB-powered, firmware ≥ 2.1):
+- Trips below 3.20 V per cell on two idle readings at least 30 s apart. After the first low reading the next one
+  comes 30 s later instead of 10 minutes; IR activity in between restarts the count.
+- Never trips while USB (VBUS) is present; waits while IR is transmitting, learning runs, or a pairing has not
+  stored its bond yet.
+- On a trip the bridge stops advertising, closes all connections (HCI reason `0x15`, remote device power off),
+  stops IR and learning, and enters System OFF. If USB appears meanwhile, it reboots instead.
+- Wakes on USB plug-in (VBUS rising) or reset. At boot without USB it starts only at ≥ 3.30 V per cell, otherwise
+  it returns to System OFF at once. A failed measurement at boot does not block start-up,
+  and a reading below 2.0 V per cell (no cell on the battery input) counts as failed: the cutoff ignores it, while
+  Status and the Battery Service still report the measured value.
+- Thresholds: `CONFIG_OPENPULT_BATT_CUTOFF_MV` (3200), `CONFIG_OPENPULT_BATT_RESUME_MV` (3300).
 
 ## Reference vectors
 Machine-readable copy: `testdata/ir_vectors.json` (used by Swift and firmware host tests).
@@ -218,6 +239,10 @@ SIRC timing: T = 600 µs, carrier 40 kHz, duty 1/3. Frame = start mark 4T + spac
 
 IRCC format (13 bytes after base64): `u32 BE type | u32 BE device | u32 BE command | u8 0x03`;
 type 1 = 12-bit, 2 = 15-bit, 3 = 20-bit (device field = `device5 | extended8 << 5`).
+
+## Changes in firmware 2.1 (protocol 2)
+- Status flags bit5: rechargeable battery. `proto_ver` stays 2; apps that do not know bit5 ignore it.
+- Li-ion builds have the deep-discharge cutoff (*Battery*).
 
 ## Changes from v1
 - New: PLAY / HOLD (universal signals with fragmentation), LEARN_START / LEARN_STOP, Capture characteristic,

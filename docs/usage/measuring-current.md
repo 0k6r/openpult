@@ -10,11 +10,13 @@ microamps.
   Joulescope) that also shows the advertising pulses.
 - A jumper wire to short the meter.
 - The **production** build (the debug build keeps USB and logging on and draws several milliamps).
-- USB **disconnected** — with USB plugged in the board runs from USB, not from the battery.
+- USB **disconnected** — with USB plugged in the board runs from USB, not from the battery. On a Li-ion build the
+  charge current would also flow through the meter.
 
 ## Procedure
 
-1. Put the meter in series with the battery plus: battery + → meter → switch → diode → `B+`.
+1. Put the meter in series with the battery plus: battery + → meter → switch → diode → `B+`. A Li-ion build has
+   no diode: cell + → meter → switch → `B+`.
 2. **Short the meter with the jumper** and switch the bridge on. At boot and during the first 30 s of fast
    advertising the current peaks at several milliamps; on the µA range the meter's shunt (often 100 Ω–1 kΩ) would
    drop so much voltage that the board resets.
@@ -30,6 +32,7 @@ microamps.
 |---|---|
 | **20–90 µA** | Normal for a SuperMini without DC/DC. With DC/DC enabled (if the board has the inductors) expect the lower end. |
 | 3–10 µA | Not advertising: the firmware probably crashed or hangs at boot (try the debug build and read the log). |
+| a few µA or less (expected) | Li-ion build after the [deep-discharge cutoff](../hardware/power.md#deep-discharge-cutoff): the chip is in System OFF. The value depends on the board and is not measured on every clone. To wake it, first short the meter with the jumper or take it out of the lead, then plug in USB: about 100 mA of charge current would otherwise go through the µA range. |
 | ~0.5–1 mA | The chip does not sleep: debug build, USB powered, or a peripheral left on. On some clones the 32 kHz crystal does not start and the firmware hangs waiting for it — enable the RC oscillator ([configuration.md](../firmware/configuration.md)). |
 | **~700 µA** | Known hardware leak of older SuperMini batches, which have a 5.6 kΩ pull-up resistor that conducts permanently. The firmware cannot fix it: replace the resistor (see the board's schematic) or use a newer board. |
 | several mA | Wiring: the IR LED stuck on (pin configured wrong, transistor without base resistor), the receiver powered permanently, a Feather's NeoPixel. |
@@ -45,3 +48,5 @@ after 10 minutes without commands.
   (bare LED) or bursts of 100–300 mA (transistor driver).
 - **Learning:** while the app is learning, the receiver adds its 0.4–1.5 mA; afterwards the current must fall back
   to the idle value.
+- **Li-ion:** charge current and the cutoff test, see the [bench checks](../hardware/power.md#bench-checks). Short
+  the meter or switch it to the mA range before you plug in USB.
